@@ -68,7 +68,7 @@ fun TextStylesScreen(
 ) {
     val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf(StyleCategory.ENGLISH) }
-    var previewInput by remember { mutableStateOf("AaBoard বাংলা") }
+    var previewInput by remember { mutableStateOf("AA keyboard বাংলা") }
     var searchQuery by remember { mutableStateOf("") }
 
     val activeStyle = remember(activeStyleId) { TextStyleEngine.findStyle(activeStyleId) }
@@ -81,9 +81,9 @@ fun TextStylesScreen(
     }
 
     val defaultSample = when (selectedCategory) {
-        StyleCategory.ENGLISH -> "AaBoard Style"
+        StyleCategory.ENGLISH -> "AA keyboard"
         StyleCategory.BANGLA -> "আমার সোনার বাংলা"
-        StyleCategory.OTHER -> "AaBoard বাংলা"
+        StyleCategory.OTHER -> "AA keyboard বাংলা"
     }
     val effectiveSample = previewInput.trim().ifEmpty { defaultSample }
 
@@ -186,10 +186,10 @@ fun TextStylesScreen(
                         selected = selectedCategory == category,
                         onClick = {
                             selectedCategory = category
-                            if (category == StyleCategory.BANGLA && previewInput == "AaBoard বাংলা") {
+                            if (category == StyleCategory.BANGLA && previewInput == "AA keyboard বাংলা") {
                                 previewInput = "আমার সোনার বাংলা"
                             } else if (category == StyleCategory.ENGLISH && previewInput == "আমার সোনার বাংলা") {
-                                previewInput = "AaBoard Style"
+                                previewInput = "AA keyboard"
                             }
                         },
                         label = {
@@ -232,7 +232,7 @@ fun TextStylesScreen(
                         onCopy = {
                             val transformed = styleItem.apply(effectiveSample)
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("AaBoard Style", transformed))
+                            cm?.setPrimaryClip(ClipData.newPlainText("AA keyboard Style", transformed))
                             Toast.makeText(context, "Copied styled text", Toast.LENGTH_SHORT).show()
                         }
                     )

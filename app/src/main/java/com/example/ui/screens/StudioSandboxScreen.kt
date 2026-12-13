@@ -193,11 +193,22 @@ fun StudioSandboxScreen(
 
             override fun deleteBeforeCursor(count: Int) {
                 if (composingText.isNotEmpty()) {
-                    composingText = composingText.dropLast(count.coerceAtMost(composingText.length))
+                    val delLen = if (count == 1) {
+                        com.example.engine.BackspaceDeletionHelper.computeSingleDeleteLength(composingText)
+                    } else {
+                        count.coerceAtMost(composingText.length)
+                    }
+                    composingText = composingText.dropLast(delLen.coerceAtMost(composingText.length))
                 } else {
                     val safeIdx = cursorIndex.coerceIn(0, committedText.length)
                     if (safeIdx > 0) {
-                        val removeCount = count.coerceAtMost(safeIdx)
+                        val removeCount = if (count == 1) {
+                            com.example.engine.BackspaceDeletionHelper.computeSingleDeleteLength(
+                                committedText.substring(0, safeIdx)
+                            ).coerceAtLeast(1)
+                        } else {
+                            count
+                        }.coerceAtMost(safeIdx)
                         committedText = committedText.removeRange(safeIdx - removeCount, safeIdx)
                         cursorIndex = safeIdx - removeCount
                     }
@@ -429,6 +440,16 @@ fun StudioSandboxScreen(
                 )
                 FilterChip(
                     selected = keyboardState.activeLanguage == WordLanguage.BN &&
+                        keyboardState.banglaMode == BanglaMode.AVRO_EN_BN,
+                    onClick = {
+                        viewModel.setBanglaMode(BanglaMode.AVRO_EN_BN)
+                        controller.selectBanglaMode(BanglaMode.AVRO_EN_BN)
+                    },
+                    label = { Text("অভ্র ইং-বাং", fontFamily = BanglaBodyFontFamily) },
+                    modifier = Modifier.testTag("sandbox_lang_avro_en_bn")
+                )
+                FilterChip(
+                    selected = keyboardState.activeLanguage == WordLanguage.BN &&
                         keyboardState.banglaMode == BanglaMode.BIJOY,
                     onClick = {
                         viewModel.setBanglaMode(BanglaMode.BIJOY)
@@ -600,7 +621,7 @@ fun StudioSandboxScreen(
                                         val full = committedText + composingText
                                         runCatching {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("AaBoard", full))
+                                            cm?.setPrimaryClip(ClipData.newPlainText("AA keyboard", full))
                                         }
                                         viewModel.addClipboardText(full)
                                     },
@@ -682,7 +703,7 @@ fun StudioSandboxScreen(
 
                         if (keyboardState.composingRaw.isNotEmpty() &&
                             keyboardState.activeLanguage == WordLanguage.BN &&
-                            keyboardState.banglaMode == BanglaMode.AVRO
+                            (keyboardState.banglaMode == BanglaMode.AVRO || keyboardState.banglaMode == BanglaMode.AVRO_EN_BN)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -721,7 +742,7 @@ fun StudioSandboxScreen(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf("আসসালামু আলাইকুম", "আমি বাংলায় লিখছি", "AaBoard Pro!").forEach { sample ->
+                            listOf("আসসালামু আলাইকুম", "আমি বাংলায় লিখছি", "AA keyboard!").forEach { sample ->
                                 SuggestionChip(
                                     onClick = { controller.onQuickPhraseTap(sample) },
                                     label = {
@@ -757,12 +778,10 @@ fun StudioSandboxScreen(
                         palette = palette,
                         controller = controller,
                         onVoiceTap = {
-                            if (!hasMicPermission) {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else if (voiceState is VoiceTypingState.Listening) {
+                            if (voiceState is VoiceTypingState.Listening) {
                                 voiceManager.stopListening()
-                            } else if (voiceState is VoiceTypingState.Error || voiceState is VoiceTypingState.PermissionRequired) {
-                                voiceManager.dismissError()
+                            } else if (!hasMicPermission) {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             } else {
                                 voiceManager.startListening(keyboardState.activeLanguage)
                             }
@@ -777,7 +796,7 @@ fun StudioSandboxScreen(
                         onCopyTranslatedText = { translated ->
                             runCatching {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("AaBoard Translation", translated))
+                                cm?.setPrimaryClip(ClipData.newPlainText("AA keyboard Translation", translated))
                             }
                             viewModel.addClipboardText(translated)
                         }
@@ -794,7 +813,7 @@ fun StudioSandboxScreen(
                 ) {
                     Icon(Icons.Default.Keyboard, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Show AaBoard Keyboard")
+                    Text("Show AA keyboard")
                 }
             }
         }

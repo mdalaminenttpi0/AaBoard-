@@ -448,7 +448,7 @@ fun DictionaryEntryDialog(
                     value = word,
                     onValueChange = { if (it.length <= 60) word = it },
                     label = { Text("Word or Phrase") },
-                    placeholder = { Text("e.g. ভালোবাসা or AaBoard") },
+                    placeholder = { Text("e.g. ভালোবাসা or AA keyboard") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()

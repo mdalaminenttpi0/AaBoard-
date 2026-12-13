@@ -52,6 +52,9 @@ class KeyboardLocalCache private constructor(context: Context) {
     private val _clipboardHistory = MutableStateFlow(loadClipboardHistoryFromPrefs())
     val clipboardHistory: StateFlow<List<ClipboardItem>> = _clipboardHistory.asStateFlow()
 
+    private val _recentEmojis = MutableStateFlow(loadRecentEmojisFromPrefs())
+    val recentEmojis: StateFlow<List<String>> = _recentEmojis.asStateFlow()
+
     init {
         seedStarterLocalDictionaryIfEmpty()
         seedStarterClipboardIfEmpty()
@@ -113,8 +116,22 @@ class KeyboardLocalCache private constructor(context: Context) {
             .putBoolean(KEY_ERGO_KEY_PREVIEW, config.keyPreviewPopupEnabled)
             .putBoolean(KEY_ERGO_SPACE_GLIDE, config.spacebarCursorGlideEnabled)
             .putBoolean(KEY_ERGO_DOUBLE_SPACE, config.doubleSpacePunctuationEnabled)
+            .putBoolean(KEY_ERGO_AUTO_SPACE_PUNCT, config.autoSpaceAfterPunctuationEnabled)
             .putBoolean(KEY_ERGO_3D_KEYS, config.tactile3dKeysEnabled)
+            .putString(KEY_ERGO_SUGGESTION_LEVEL, config.suggestionLevel.name)
+            .putBoolean(KEY_ERGO_KEY_SOUND, config.keyClickSoundEnabled)
+            .putString(KEY_ERGO_KEY_FONT_SIZE, config.keyFontSizePreset.name)
             .apply()
+    }
+
+    fun recordRecentEmoji(emoji: String) {
+        val clean = emoji.trim()
+        if (clean.isEmpty()) return
+        val updated = (listOf(clean) + _recentEmojis.value.filterNot { it == clean }).take(MAX_RECENT_EMOJIS)
+        _recentEmojis.value = updated
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_RECENT_EMOJIS_JSON, arr.toString()).apply()
     }
 
     fun addClipboardText(rawText: String, pinned: Boolean = false) {
@@ -423,6 +440,8 @@ class KeyboardLocalCache private constructor(context: Context) {
     private fun loadErgonomicsConfigFromPrefs(): KeyboardErgonomicsConfig {
         val heightRaw = prefs.getString(KEY_ERGO_HEIGHT, KeyboardHeightPreset.STANDARD.name)
         val handRaw = prefs.getString(KEY_ERGO_ONE_HANDED, OneHandedMode.OFF.name)
+        val levelRaw = prefs.getString(KEY_ERGO_SUGGESTION_LEVEL, SuggestionCorrectionLevel.MEDIUM.name)
+        val fontSizeRaw = prefs.getString(KEY_ERGO_KEY_FONT_SIZE, KeyFontSizePreset.NORMAL.name)
         return KeyboardErgonomicsConfig(
             heightPreset = enumValues<KeyboardHeightPreset>().firstOrNull { it.name == heightRaw }
                 ?: KeyboardHeightPreset.STANDARD,
@@ -431,8 +450,30 @@ class KeyboardLocalCache private constructor(context: Context) {
             keyPreviewPopupEnabled = prefs.getBoolean(KEY_ERGO_KEY_PREVIEW, true),
             spacebarCursorGlideEnabled = prefs.getBoolean(KEY_ERGO_SPACE_GLIDE, true),
             doubleSpacePunctuationEnabled = prefs.getBoolean(KEY_ERGO_DOUBLE_SPACE, true),
-            tactile3dKeysEnabled = prefs.getBoolean(KEY_ERGO_3D_KEYS, true)
+            autoSpaceAfterPunctuationEnabled = prefs.getBoolean(KEY_ERGO_AUTO_SPACE_PUNCT, true),
+            tactile3dKeysEnabled = prefs.getBoolean(KEY_ERGO_3D_KEYS, true),
+            suggestionLevel = enumValues<SuggestionCorrectionLevel>().firstOrNull { it.name == levelRaw }
+                ?: SuggestionCorrectionLevel.MEDIUM,
+            keyClickSoundEnabled = prefs.getBoolean(KEY_ERGO_KEY_SOUND, false),
+            keyFontSizePreset = enumValues<KeyFontSizePreset>().firstOrNull { it.name == fontSizeRaw }
+                ?: KeyFontSizePreset.NORMAL
         )
+    }
+
+    private fun loadRecentEmojisFromPrefs(): List<String> {
+        val raw = prefs.getString(KEY_RECENT_EMOJIS_JSON, null) ?: return DEFAULT_RECENT_EMOJIS
+        return try {
+            val arr = JSONArray(raw)
+            val parsed = buildList {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i)
+                    if (value.isNotBlank()) add(value)
+                }
+            }
+            parsed.ifEmpty { DEFAULT_RECENT_EMOJIS }
+        } catch (_: Exception) {
+            DEFAULT_RECENT_EMOJIS
+        }
     }
 
     private fun saveClipboardHistory(items: List<ClipboardItem>) {
@@ -570,10 +611,20 @@ class KeyboardLocalCache private constructor(context: Context) {
         private const val KEY_ERGO_KEY_PREVIEW = "ergo_key_preview"
         private const val KEY_ERGO_SPACE_GLIDE = "ergo_space_glide"
         private const val KEY_ERGO_DOUBLE_SPACE = "ergo_double_space"
+        private const val KEY_ERGO_AUTO_SPACE_PUNCT = "ergo_auto_space_punct"
         private const val KEY_ERGO_3D_KEYS = "ergo_3d_keys"
+        private const val KEY_ERGO_SUGGESTION_LEVEL = "ergo_suggestion_level"
+        private const val KEY_ERGO_KEY_SOUND = "ergo_key_sound"
+        private const val KEY_ERGO_KEY_FONT_SIZE = "ergo_key_font_size"
         private const val KEY_CLIPBOARD_JSON = "clipboard_json"
         private const val KEY_CLIPBOARD_SEEDED = "clipboard_seeded_v1"
+        private const val KEY_RECENT_EMOJIS_JSON = "recent_emojis_json"
         private const val MAX_CLIPBOARD_ITEMS = 20
+        private const val MAX_RECENT_EMOJIS = 24
+        private val DEFAULT_RECENT_EMOJIS = listOf(
+            "😊", "😂", "❤️", "🙏", "👍", "🔥", "🎉", "😍",
+            "🥰", "✨", "🇧🇩", "🤲", "🌙", "💯", "🤝", "😎"
+        )
 
         @Volatile
         private var instance: KeyboardLocalCache? = null

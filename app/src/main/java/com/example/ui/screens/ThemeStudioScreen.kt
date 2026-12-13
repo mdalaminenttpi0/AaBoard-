@@ -164,7 +164,7 @@ fun ThemeStudioScreen(
                             )
                             Text(
                                 text = if (backgroundConfig.hasCustomImage) {
-                                    "Custom gallery photo active on AaBoard"
+                                    "Custom gallery photo active on AA keyboard"
                                 } else {
                                     "Optional — pick any photo from your gallery"
                                 },

@@ -18,9 +18,17 @@ object NumberHiddenKeys {
         '0' to listOf("⁰", "ⁿ", "∅", "₀", "°", "‰")
     )
 
-    private val banglaToAsciiDigit: Map<Char, Char> = mapOf(
-        '১' to '1', '২' to '2', '৩' to '3', '৪' to '4', '৫' to '5',
-        '৬' to '6', '৭' to '7', '৮' to '8', '৯' to '9', '০' to '0'
+    private val variantsByBanglaDigit: Map<Char, List<String>> = mapOf(
+        '১' to listOf("১⁄২", "১⁄৩", "১⁄৪", "১⁄৫", "১⁄৬", "১⁄৭", "১⁄৮", "১⁄৯", "১⁄১০", "১ম"),
+        '২' to listOf("২⁄৩", "২⁄৫", "২⁄৭", "২⁄৯", "২য়"),
+        '৩' to listOf("৩⁄৪", "৩⁄৫", "৩⁄৮", "৩⁄৭", "৩য়"),
+        '৪' to listOf("৪⁄৫", "৪⁄৭", "৪⁄৯", "৪র্থ"),
+        '৫' to listOf("৫⁄৬", "৫⁄৮", "৫⁄৭", "৫⁄৯", "৫ম"),
+        '৬' to listOf("৬⁄৭", "৬⁄৯", "৬ষ্ঠ"),
+        '৭' to listOf("৭⁄৮", "৭⁄৯", "৭⁄১০", "৭ম"),
+        '৮' to listOf("৮⁄৯", "∞", "৮ম"),
+        '৯' to listOf("৯⁄১০", "৯ম"),
+        '০' to listOf("°", "‰", "%", "∅", "৳")
     )
 
     private val qwertyTopRowToAsciiDigit: Map<Char, Char> = mapOf(
@@ -35,8 +43,8 @@ object NumberHiddenKeys {
 
     fun variantsForNumberKey(keyLabel: String): List<String> {
         val ch = keyLabel.firstOrNull() ?: return emptyList()
-        val ascii = banglaToAsciiDigit[ch] ?: ch
-        return variantsByAsciiDigit[ascii].orEmpty()
+        variantsByBanglaDigit[ch]?.let { return it }
+        return variantsByAsciiDigit[ch].orEmpty()
     }
 
     fun hintForNumberKey(keyLabel: String): String? {
@@ -45,15 +53,21 @@ object NumberHiddenKeys {
 
     fun qwertyHiddenOptions(ch: Char, useBanglaDigit: Boolean): List<String> {
         val ascii = qwertyTopRowToAsciiDigit[ch.lowercaseChar()] ?: return emptyList()
-        val primaryDigit = if (useBanglaDigit) asciiToBanglaDigit[ascii] ?: ascii.toString() else ascii.toString()
-        return listOf(primaryDigit) + variantsByAsciiDigit[ascii].orEmpty()
+        return if (useBanglaDigit) {
+            val bnDigit = asciiToBanglaDigit[ascii] ?: ascii.toString()
+            val bnVariants = bnDigit.firstOrNull()?.let { variantsByBanglaDigit[it] }.orEmpty()
+            listOf(bnDigit) + bnVariants
+        } else {
+            listOf(ascii.toString()) + variantsByAsciiDigit[ascii].orEmpty()
+        }
     }
 
     fun bijoyRow1HiddenOptions(index: Int): List<String> {
         val asciiDigits = listOf('1', '2', '3', '4', '5', '6', '7', '8', '9', '0')
         val ascii = asciiDigits.getOrNull(index) ?: return emptyList()
         val banglaDigit = asciiToBanglaDigit[ascii] ?: ascii.toString()
-        return listOf(banglaDigit) + variantsByAsciiDigit[ascii].orEmpty()
+        val bnVariants = banglaDigit.firstOrNull()?.let { variantsByBanglaDigit[it] }.orEmpty()
+        return listOf(banglaDigit) + bnVariants
     }
 
     val banglaIndependentVowels: List<String> = listOf(
@@ -117,16 +131,43 @@ object NumberHiddenKeys {
     fun avroHiddenOptionsForChar(ch: Char): List<String> {
         val lower = ch.lowercaseChar()
         avroSecondaryOptions[lower]?.let { return it }
-        return when (lower) {
-            'e' -> listOf("৩", "এ", "ঐ", "ে", "ৈ")
-            'i' -> listOf("৮", "ই", "ঈ", "ি", "ী")
-            'o' -> listOf("৯", "অ", "ও", "ঔ", "ো", "ৌ")
-            'u' -> listOf("৭", "উ", "ঊ", "ু", "ূ")
-            'r' -> listOf("৪", "র", "ড়", "ঢ়", "ঋ", "ৃ")
-            't' -> listOf("৫", "ত", "ট", "থ", "ঠ", "ৎ")
-            else -> qwertyHiddenOptions(lower, useBanglaDigit = true)
+        val numberVariants = qwertyHiddenOptions(lower, useBanglaDigit = true)
+        val avroExtra = when (lower) {
+            'e' -> listOf("এ", "ঐ", "ে", "ৈ")
+            'i' -> listOf("ই", "ঈ", "ি", "ী")
+            'o' -> listOf("অ", "ও", "ঔ", "ো", "ৌ")
+            'u' -> listOf("উ", "ঊ", "ু", "ূ")
+            'r' -> listOf("র", "ড়", "ঢ়", "ঋ", "ৃ")
+            't' -> listOf("ত", "ট", "থ", "ঠ", "ৎ")
+            else -> emptyList()
         }
+        if (numberVariants.isEmpty()) return avroExtra
+        return (numberVariants + avroExtra).distinct()
     }
+
+    val commonFractionsRow: List<String> = listOf(
+        "½", "⅓", "⅔", "¼", "¾", "⅕", "⅖", "⅗", "⅘", "⅚"
+    )
+
+    val commonPowersRow: List<String> = listOf(
+        "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹", "⁰"
+    )
+
+    val commonSubscriptsRow: List<String> = listOf(
+        "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉", "₀"
+    )
+
+    val banglaFractionsRow1: List<String> = listOf(
+        "১⁄২", "১⁄৩", "২⁄৩", "১⁄৪", "৩⁄৪", "১⁄৫", "২⁄৫", "৩⁄৫", "৪⁄৫"
+    )
+
+    val banglaFractionsRow2: List<String> = listOf(
+        "১⁄৬", "৫⁄৬", "১⁄৭", "১⁄৮", "৩⁄৮", "৫⁄৮", "৭⁄৮", "১⁄৯", "১⁄১০"
+    )
+
+    val banglaOrdinalsRow: List<String> = listOf(
+        "১ম", "২য়", "৩য়", "৪র্থ", "৫ম", "৬ষ্ঠ", "৭ম", "৮ম", "৯ম"
+    )
 
     val banglaCommonConjuncts: List<String> = listOf(
         "ক্ষ", "জ্ঞ", "ত্র", "শ্র", "ঙ্গ", "ঞ্চ", "ঞ্জ", "ন্ত", "ন্দ",

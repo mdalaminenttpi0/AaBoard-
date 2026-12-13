@@ -252,7 +252,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_hero_banner_1797130265852),
-                    contentDescription = "AaBoard bilingual keyboard artwork",
+                    contentDescription = "AA keyboard bilingual keyboard artwork",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )

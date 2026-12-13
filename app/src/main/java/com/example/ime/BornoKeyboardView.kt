@@ -1,6 +1,13 @@
 package com.example.ime
 
+import android.content.Context
+import android.media.AudioManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -70,11 +78,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -122,6 +132,10 @@ fun BornoKeyboardView(
     onOpenStudioThemesClick: (() -> Unit)? = null,
     onCopyTranslatedText: ((String) -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val keyCorner = palette.cornerRadiusDp.dp
@@ -132,6 +146,12 @@ fun BornoKeyboardView(
     val performHaptic = {
         if (uiState.settings.hapticEnabled) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        if (ergoCfg.keyClickSoundEnabled) {
+            try {
+                audioManager?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.55f)
+            } catch (_: Exception) {
+            }
         }
     }
     val activeStyle = remember(uiState.activeTextStyleId) {
@@ -291,9 +311,9 @@ fun BornoKeyboardView(
                             performHaptic()
                             controller.onEmojiClicked(it)
                         },
-                        onToggleBanglaMode = {
+                        onToggleNumberRow = {
                             performHaptic()
-                            controller.toggleBanglaMode()
+                            controller.toggleNumberRow()
                         },
                         onOpenStylesPanel = {
                             performHaptic()
@@ -339,6 +359,14 @@ fun BornoKeyboardView(
                             performHaptic()
                             controller.onUndoSwipeDelete()
                         },
+                        onQuickPasteTap = {
+                            performHaptic()
+                            controller.onQuickPasteChipTap()
+                        },
+                        onDismissQuickPaste = {
+                            performHaptic()
+                            controller.dismissQuickPasteChip()
+                        },
                         onVoiceTap = {
                             performHaptic()
                             onVoiceTap()
@@ -349,67 +377,62 @@ fun BornoKeyboardView(
                     Spacer(modifier = Modifier.height(6.dp))
                 }
 
-                when (uiState.panelMode) {
-                    KeyboardPanelMode.TRANSLATE -> {
-                        InKeyboardTranslatePanel(
-                            uiState = uiState,
-                            voiceState = voiceState,
-                            palette = effectivePalette,
-                            tactile3dEnabled = is3dEnabled,
-                            onSelectSourceLanguage = { lang ->
-                                performHaptic()
-                                controller.setTranslateSourceLanguage(lang)
-                            },
-                            onSelectTargetLanguage = { lang ->
-                                performHaptic()
-                                controller.setTranslateTargetLanguage(lang)
-                            },
-                            onSwapLanguages = {
-                                performHaptic()
-                                controller.swapTranslateLanguages()
-                            },
-                            onGrabFromEditor = {
-                                performHaptic()
-                                controller.grabEditorTextForTranslate()
-                            },
-                            onPasteLatestClipboard = {
-                                performHaptic()
-                                val latest = uiState.clipboardItems.firstOrNull()?.text.orEmpty()
-                                if (latest.isNotBlank()) {
-                                    controller.useTextForTranslate(latest)
-                                }
-                            },
-                            onClearTranslate = {
-                                performHaptic()
-                                controller.clearTranslate()
-                            },
-                            onRetryTranslate = {
-                                performHaptic()
-                                controller.runTranslation()
-                            },
-                            onReplaceWithTranslation = {
-                                performHaptic()
-                                controller.applyTranslationToTarget(replaceCaptured = true)
-                            },
-                            onInsertTranslation = {
-                                performHaptic()
-                                controller.applyTranslationToTarget(replaceCaptured = false)
-                            },
-                            onCopyTranslation = { translated ->
-                                performHaptic()
-                                onCopyTranslatedText?.invoke(translated)
-                            },
-                            onVoiceTap = {
-                                performHaptic()
-                                onVoiceTap()
-                            },
-                            onBackToAlpha = {
-                                performHaptic()
-                                controller.setPanelMode(KeyboardPanelMode.ALPHA)
+                AnimatedVisibility(visible = uiState.isTranslateBarOpen) {
+                    InKeyboardTranslateBar(
+                        uiState = uiState,
+                        palette = effectivePalette,
+                        tactile3dEnabled = is3dEnabled,
+                        onSelectSourceLanguage = { lang ->
+                            performHaptic()
+                            controller.setTranslateSourceLanguage(lang)
+                        },
+                        onSelectTargetLanguage = { lang ->
+                            performHaptic()
+                            controller.setTranslateTargetLanguage(lang)
+                        },
+                        onSwapLanguages = {
+                            performHaptic()
+                            controller.swapTranslateLanguages()
+                        },
+                        onGrabFromEditor = {
+                            performHaptic()
+                            controller.grabEditorTextForTranslate()
+                        },
+                        onPasteLatestClipboard = {
+                            performHaptic()
+                            val latest = uiState.clipboardItems.firstOrNull()?.text.orEmpty()
+                            if (latest.isNotBlank()) {
+                                controller.useTextForTranslate(latest)
                             }
-                        )
-                    }
+                        },
+                        onClearTranslate = {
+                            performHaptic()
+                            controller.clearTranslate()
+                        },
+                        onRetryTranslate = {
+                            performHaptic()
+                            controller.runTranslation()
+                        },
+                        onReplaceWithTranslation = {
+                            performHaptic()
+                            controller.applyTranslationToTarget(replaceCaptured = true)
+                        },
+                        onInsertTranslation = {
+                            performHaptic()
+                            controller.applyTranslationToTarget(replaceCaptured = false)
+                        },
+                        onCopyTranslation = { translated ->
+                            performHaptic()
+                            onCopyTranslatedText?.invoke(translated)
+                        },
+                        onClose = {
+                            performHaptic()
+                            controller.closeTranslateBar()
+                        }
+                    )
+                }
 
+                when (uiState.panelMode) {
                     KeyboardPanelMode.PHRASES -> {
                         QuickPhrasesDrawerPanel(
                             palette = effectivePalette,
@@ -530,6 +553,7 @@ fun BornoKeyboardView(
 
                     KeyboardPanelMode.EMOJI -> {
                         EmojiDrawerPanel(
+                            recentEmojis = uiState.recentEmojis,
                             palette = effectivePalette,
                             tactile3dEnabled = is3dEnabled,
                             onEmojiSelected = {
@@ -577,11 +601,15 @@ fun BornoKeyboardView(
                                 performHaptic()
                                 controller.setPanelMode(KeyboardPanelMode.ALPHA)
                             },
+                            onEmojiPanelTap = {
+                                performHaptic()
+                                controller.setPanelMode(KeyboardPanelMode.EMOJI)
+                            },
                             onHideKeyboardClick = onHideKeyboardClick
                         )
                     }
 
-                    KeyboardPanelMode.ALPHA -> {
+                    KeyboardPanelMode.ALPHA, KeyboardPanelMode.TRANSLATE -> {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             AnimatedVisibility(
                                 visible = uiState.activeLanguage == WordLanguage.BN &&
@@ -651,7 +679,7 @@ fun BornoKeyboardView(
                                 },
                                 onLanguageTap = {
                                     performHaptic()
-                                    controller.toggleLanguage()
+                                    controller.cycleLanguageMode()
                                 },
                                 onSpaceTap = {
                                     performHaptic()
@@ -903,18 +931,25 @@ private fun HiddenKeyPopupCard(
                 }
             }
 
-            options.chunked(6).forEach { rowItems ->
+            val columns = if (options.any { it.length >= 3 }) 5 else 6
+            options.chunked(columns).forEach { rowItems ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     rowItems.forEach { sym ->
+                        val chipFontSp = when {
+                            sym.length >= 4 -> 12
+                            sym.length == 3 -> 14
+                            sym.length == 2 -> 16
+                            else -> 19
+                        }
                         KeyButton(
                             label = sym,
                             palette = palette,
                             corner = 10.dp,
                             keyHeight = 42.dp,
-                            fontSizeSp = 19,
+                            fontSizeSp = chipFontSp,
                             overrideFont = BanglaBodyFontFamily,
                             tactile3dEnabled = tactile3dEnabled,
                             modifier = Modifier
@@ -923,7 +958,7 @@ private fun HiddenKeyPopupCard(
                             onClick = { onSelect(sym) }
                         )
                     }
-                    repeat(6 - rowItems.size) {
+                    repeat(columns - rowItems.size) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }
@@ -943,7 +978,7 @@ private fun StylesDrawerPanel(
 ) {
     var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
     val styles = remember(selectedCategory) { TextStyleEngine.stylesForCategory(selectedCategory) }
-    val sampleText = if (selectedCategory == StyleCategory.BANGLA) "বাংলা ফন্ট" else "AaBoard"
+    val sampleText = if (selectedCategory == StyleCategory.BANGLA) "বাংলা ফন্ট" else "AA keyboard"
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1083,6 +1118,16 @@ private fun VoiceStatusStrip(
     ) {
         when (voiceState) {
             is VoiceTypingState.Listening -> {
+                val pulseTransition = rememberInfiniteTransition(label = "voice_dot_pulse")
+                val dotScale by pulseTransition.animateFloat(
+                    initialValue = 0.85f,
+                    targetValue = 1.35f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 550),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "voice_dot_scale"
+                )
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically
@@ -1090,6 +1135,7 @@ private fun VoiceStatusStrip(
                     Box(
                         modifier = Modifier
                             .size(10.dp)
+                            .scale(dotScale)
                             .clip(CircleShape)
                             .background(palette.accentColor)
                     )
@@ -1174,18 +1220,21 @@ private fun SuggestionAndEmojiBar(
     onSuggestionClick: (WordSuggestion) -> Unit,
     onSaveWord: () -> Unit,
     onEmojiClick: (String) -> Unit,
-    onToggleBanglaMode: () -> Unit,
+    onToggleNumberRow: () -> Unit,
     onOpenStylesPanel: () -> Unit,
     onOpenClipboardPanel: () -> Unit,
     onOpenHidePanel: () -> Unit,
     onOpenPhrasesPanel: () -> Unit,
     onOpenTranslatePanel: () -> Unit,
     onUndoSwipeDelete: () -> Unit,
+    onQuickPasteTap: () -> Unit,
+    onDismissQuickPaste: () -> Unit,
     onVoiceTap: () -> Unit,
     onHideKeyboardClick: (() -> Unit)?
 ) {
     val hideCfg = uiState.hideConfig
     val chipRim = if (palette.isLight) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.16f)
+    val isActivelyTyping = uiState.composingDisplay.isNotEmpty()
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -1194,38 +1243,38 @@ private fun SuggestionAndEmojiBar(
                 .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (!hideCfg.hideBanglaModeKey) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (uiState.activeLanguage == WordLanguage.BN) palette.primaryColor
-                            else palette.specialKeyBgColor
-                        )
-                        .then(
-                            if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
-                        )
-                        .clickable { onToggleBanglaMode() }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .testTag("ime_bangla_mode_chip")
-                ) {
-                    Text(
-                        text = when {
-                            uiState.activeLanguage == WordLanguage.EN -> "EN"
-                            uiState.banglaMode == BanglaMode.AVRO -> "AVRO"
-                            uiState.banglaMode == BanglaMode.BIJOY -> "বিজয়"
-                            else -> "Classic"
-                        },
-                        color = if (uiState.activeLanguage == WordLanguage.BN) Color.White else palette.keyTextColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = BanglaBodyFontFamily,
-                        maxLines = 1
+            // Quick 1-tap Number Row Show/Hide button right on the writing keyboard
+            val numberRowVisible = !hideCfg.hideNumberRow
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (numberRowVisible) palette.primaryColor.copy(alpha = 0.24f)
+                        else palette.specialKeyBgColor.copy(alpha = 0.72f)
                     )
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
+                    .then(
+                        if (tactile3dEnabled) Modifier.border(
+                            1.dp,
+                            if (numberRowVisible) palette.primaryColor.copy(alpha = 0.55f) else chipRim,
+                            RoundedCornerShape(8.dp)
+                        ) else Modifier
+                    )
+                    .clickable { onToggleNumberRow() }
+                    .padding(horizontal = 5.dp, vertical = 6.dp)
+                    .testTag("ime_toggle_number_row_button")
+            ) {
+                Text(
+                    text = if (uiState.activeLanguage == WordLanguage.BN) "১২৩" else "123",
+                    color = if (numberRowVisible) palette.accentColor else palette.keyTextColor.copy(alpha = 0.5f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    textDecoration = if (numberRowVisible) TextDecoration.None else TextDecoration.LineThrough,
+                    fontFamily = BanglaBodyFontFamily,
+                    maxLines = 1
+                )
             }
+
+            Spacer(modifier = Modifier.width(3.dp))
 
             if (uiState.activeLanguage == WordLanguage.BN && !hideCfg.hideBanglaVowelsKey) {
                 Box(
@@ -1239,7 +1288,7 @@ private fun SuggestionAndEmojiBar(
                             if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
                         )
                         .clickable { onToggleBanglaVowelsStrip() }
-                        .padding(horizontal = 7.dp, vertical = 6.dp)
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
                         .testTag("ime_bangla_vowels_toggle")
                 ) {
                     Text(
@@ -1252,10 +1301,10 @@ private fun SuggestionAndEmojiBar(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(3.dp))
             }
 
-            if (!hideCfg.hideStylesKey) {
+            if (!hideCfg.hideStylesKey && !isActivelyTyping) {
                 val styleActive = activeStyleName != null || uiState.panelMode == KeyboardPanelMode.STYLES
                 Box(
                     modifier = Modifier
@@ -1265,7 +1314,7 @@ private fun SuggestionAndEmojiBar(
                             if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
                         )
                         .clickable { onOpenStylesPanel() }
-                        .padding(horizontal = 7.dp, vertical = 6.dp)
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
                         .testTag("ime_styles_button")
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1273,13 +1322,13 @@ private fun SuggestionAndEmojiBar(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = "Text and font styles",
                             tint = if (styleActive) Color.White else palette.keyTextColor,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(12.dp)
                         )
-                        Spacer(Modifier.width(3.dp))
+                        Spacer(Modifier.width(2.dp))
                         Text(
-                            text = activeStyleName?.take(6) ?: "Aa",
+                            text = activeStyleName?.take(5) ?: "Aa",
                             color = if (styleActive) Color.White else palette.keyTextColor,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = BanglaBodyFontFamily,
                             maxLines = 1
@@ -1287,14 +1336,14 @@ private fun SuggestionAndEmojiBar(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(3.dp))
             }
 
-            if (!hideCfg.hideTranslateKey) {
-                val translateActive = uiState.panelMode == KeyboardPanelMode.TRANSLATE
+            if (!hideCfg.hideTranslateKey && !isActivelyTyping) {
+                val translateActive = uiState.isTranslateBarOpen || uiState.panelMode == KeyboardPanelMode.TRANSLATE
                 Box(
                     modifier = Modifier
-                        .size(31.dp)
+                        .size(28.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (translateActive) palette.primaryColor else palette.specialKeyBgColor)
                         .then(
@@ -1308,42 +1357,44 @@ private fun SuggestionAndEmojiBar(
                         imageVector = Icons.Default.Translate,
                         contentDescription = "Live Translate",
                         tint = if (translateActive) Color.White else palette.accentColor,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(3.dp))
             }
 
-            // Clipboard History Drawer toggle
-            val clipboardActive = uiState.panelMode == KeyboardPanelMode.CLIPBOARD
-            Box(
-                modifier = Modifier
-                    .size(31.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (clipboardActive) palette.primaryColor else palette.specialKeyBgColor)
-                    .then(
-                        if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
+            if (!isActivelyTyping) {
+                // Clipboard History Drawer toggle
+                val clipboardActive = uiState.panelMode == KeyboardPanelMode.CLIPBOARD
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (clipboardActive) palette.primaryColor else palette.specialKeyBgColor)
+                        .then(
+                            if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
+                        )
+                        .clickable { onOpenClipboardPanel() }
+                        .testTag("ime_clipboard_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentPaste,
+                        contentDescription = "Clipboard history",
+                        tint = if (clipboardActive) Color.White else palette.keyTextColor,
+                        modifier = Modifier.size(14.dp)
                     )
-                    .clickable { onOpenClipboardPanel() }
-                    .testTag("ime_clipboard_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.ContentPaste,
-                    contentDescription = "Clipboard history",
-                    tint = if (clipboardActive) Color.White else palette.keyTextColor,
-                    modifier = Modifier.size(15.dp)
-                )
+                }
+
+                Spacer(modifier = Modifier.width(3.dp))
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
-
-            // Quick Customize & Hide-Keys Drawer toggle
+            // Quick Customize & Hide-Keys Drawer toggle (always accessible)
             val hideActive = uiState.panelMode == KeyboardPanelMode.HIDE_KEYS
             Box(
                 modifier = Modifier
-                    .size(31.dp)
+                    .size(28.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (hideActive) palette.primaryColor else palette.specialKeyBgColor)
                     .then(
@@ -1357,163 +1408,88 @@ private fun SuggestionAndEmojiBar(
                     imageVector = Icons.Default.Settings,
                     contentDescription = "All keyboard settings",
                     tint = if (hideActive) Color.White else palette.keyTextColor,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(14.dp)
                 )
+            }
+
+            if (!isActivelyTyping) {
+                Spacer(modifier = Modifier.width(3.dp))
+
+                // Quick Bilingual Phrases & Kaomoji Drawer toggle
+                val phrasesActive = uiState.panelMode == KeyboardPanelMode.PHRASES
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (phrasesActive) palette.accentColor else palette.specialKeyBgColor)
+                        .then(
+                            if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
+                        )
+                        .clickable { onOpenPhrasesPanel() }
+                        .testTag("ime_phrases_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = "Quick bilingual phrases",
+                        tint = if (phrasesActive) Color.White else palette.keyTextColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.width(4.dp))
-
-            // Quick Bilingual Phrases & Kaomoji Drawer toggle
-            val phrasesActive = uiState.panelMode == KeyboardPanelMode.PHRASES
-            Box(
-                modifier = Modifier
-                    .size(31.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (phrasesActive) palette.accentColor else palette.specialKeyBgColor)
-                    .then(
-                        if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
-                    )
-                    .clickable { onOpenPhrasesPanel() }
-                    .testTag("ime_phrases_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Bolt,
-                    contentDescription = "Quick bilingual phrases",
-                    tint = if (phrasesActive) Color.White else palette.keyTextColor,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(5.dp))
 
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (uiState.undoDeletedText != null) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(palette.primaryColor.copy(alpha = 0.24f))
-                            .then(
-                                if (tactile3dEnabled) Modifier.border(1.dp, palette.primaryColor.copy(alpha = 0.6f), RoundedCornerShape(8.dp)) else Modifier
-                            )
-                            .clickable { onUndoSwipeDelete() }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                            .testTag("ime_undo_delete_button")
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Undo,
-                                contentDescription = "Undo deleted word",
-                                tint = palette.primaryColor,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = "Undo",
-                                color = palette.keyTextColor,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                if (uiState.composingDisplay.length >= 2) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(palette.accentColor.copy(alpha = 0.18f))
-                            .then(
-                                if (tactile3dEnabled) Modifier.border(1.dp, palette.accentColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp)) else Modifier
-                            )
-                            .clickable { onSaveWord() }
-                            .padding(horizontal = 7.dp, vertical = 5.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Save word",
-                                tint = palette.accentColor,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(Modifier.width(2.dp))
-                            Text(
-                                text = uiState.composingDisplay,
-                                color = palette.keyTextColor,
-                                fontSize = 12.sp,
-                                fontFamily = BanglaBodyFontFamily,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                uiState.wordSuggestions.forEach { suggestion ->
-                    val highlight = suggestion.isAutoCorrect
-                    val previewText = TextStyleEngine.applyStyle(suggestion.text, uiState.activeTextStyleId)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (highlight) palette.primaryColor.copy(alpha = 0.22f)
-                                else palette.keyBgColor.copy(alpha = 0.78f)
-                            )
-                            .then(
-                                if (tactile3dEnabled) {
-                                    Modifier.border(
-                                        1.dp,
-                                        if (highlight) palette.primaryColor.copy(alpha = 0.55f) else chipRim,
-                                        RoundedCornerShape(8.dp)
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .clickable { onSuggestionClick(suggestion) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (suggestion.isFromCloud) {
-                                Icon(
-                                    imageVector = Icons.Default.CloudDone,
-                                    contentDescription = "Dictionary word",
-                                    tint = palette.accentColor,
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .padding(end = 3.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                            }
-                            Text(
-                                text = previewText,
-                                color = palette.keyTextColor,
-                                fontSize = 14.sp,
-                                fontWeight = if (highlight) FontWeight.Bold else FontWeight.Medium,
-                                fontFamily = BanglaBodyFontFamily,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
+                SuggestionChipsGroup(
+                    uiState = uiState,
+                    palette = palette,
+                    chipRim = chipRim,
+                    tactile3dEnabled = tactile3dEnabled,
+                    onUndoSwipeDelete = onUndoSwipeDelete,
+                    onQuickPasteTap = onQuickPasteTap,
+                    onDismissQuickPaste = onDismissQuickPaste,
+                    onSaveWord = onSaveWord,
+                    onSuggestionClick = onSuggestionClick
+                )
             }
-
             if (uiState.settings.voiceTypingEnabled && !hideCfg.hideVoiceKey) {
                 val isListening = voiceState is VoiceTypingState.Listening
+                val micScale = if (isListening) {
+                    val pulse = rememberInfiniteTransition(label = "mic_pulse")
+                    pulse.animateFloat(
+                        initialValue = 0.94f,
+                        targetValue = 1.08f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 520),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "mic_scale"
+                    ).value
+                } else {
+                    1f
+                }
                 Box(
                     modifier = Modifier
                         .padding(start = 4.dp)
                         .size(34.dp)
+                        .scale(micScale)
                         .clip(CircleShape)
                         .background(if (isListening) palette.primaryColor else palette.specialKeyBgColor)
                         .then(
-                            if (tactile3dEnabled) Modifier.border(1.dp, chipRim, CircleShape) else Modifier
+                            if (tactile3dEnabled) {
+                                Modifier.border(
+                                    width = if (isListening) 1.5.dp else 1.dp,
+                                    color = if (isListening) palette.accentColor else chipRim,
+                                    shape = CircleShape
+                                )
+                            } else Modifier
                         )
                         .clickable { onVoiceTap() }
                         .testTag("ime_voice_button"),
@@ -1586,6 +1562,179 @@ private fun SuggestionAndEmojiBar(
 }
 
 @Composable
+private fun SuggestionChipsGroup(
+    uiState: KeyboardUiState,
+    palette: KeyboardThemePalette,
+    chipRim: Color,
+    tactile3dEnabled: Boolean,
+    onUndoSwipeDelete: () -> Unit,
+    onQuickPasteTap: () -> Unit,
+    onDismissQuickPaste: () -> Unit,
+    onSaveWord: () -> Unit,
+    onSuggestionClick: (WordSuggestion) -> Unit
+) {
+    if (uiState.undoDeletedText != null) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(palette.primaryColor.copy(alpha = 0.24f))
+                .then(
+                    if (tactile3dEnabled) Modifier.border(1.dp, palette.primaryColor.copy(alpha = 0.6f), RoundedCornerShape(8.dp)) else Modifier
+                )
+                .clickable { onUndoSwipeDelete() }
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .testTag("ime_undo_delete_button")
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = "Undo deleted word",
+                    tint = palette.primaryColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = "Undo",
+                    color = palette.keyTextColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    val quickPaste = uiState.quickPasteChip
+    if (uiState.composingDisplay.isEmpty() && quickPaste != null) {
+        val chipBg = if (quickPaste.isOtp) palette.primaryColor else palette.accentColor.copy(alpha = 0.22f)
+        val chipTextColor = if (quickPaste.isOtp) Color.White else palette.keyTextColor
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(9.dp))
+                .background(chipBg)
+                .border(
+                    width = 1.dp,
+                    color = if (quickPaste.isOtp) palette.accentColor else palette.accentColor.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(9.dp)
+                )
+                .clickable { onQuickPasteTap() }
+                .padding(start = 7.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                .testTag("ime_quick_paste_chip"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (quickPaste.isOtp) "🔑" else "📋",
+                fontSize = 11.sp
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = quickPaste.displayLabel,
+                color = chipTextColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = BanglaBodyFontFamily,
+                maxLines = 1
+            )
+            Spacer(Modifier.width(3.dp))
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.16f))
+                    .clickable { onDismissQuickPaste() }
+                    .testTag("ime_quick_paste_dismiss"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Dismiss paste chip",
+                    tint = chipTextColor,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+        }
+    }
+
+    if (uiState.composingDisplay.length >= 2) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(palette.accentColor.copy(alpha = 0.18f))
+                .then(
+                    if (tactile3dEnabled) Modifier.border(1.dp, palette.accentColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp)) else Modifier
+                )
+                .clickable { onSaveWord() }
+                .padding(horizontal = 7.dp, vertical = 5.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Save word",
+                    tint = palette.accentColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    text = uiState.composingDisplay,
+                    color = palette.keyTextColor,
+                    fontSize = 12.sp,
+                    fontFamily = BanglaBodyFontFamily,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    uiState.wordSuggestions.forEach { suggestion ->
+        val highlight = suggestion.isAutoCorrect
+        val previewText = TextStyleEngine.applyStyle(suggestion.text, uiState.activeTextStyleId)
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (highlight) palette.primaryColor.copy(alpha = 0.22f)
+                    else palette.keyBgColor.copy(alpha = 0.78f)
+                )
+                .then(
+                    if (tactile3dEnabled) {
+                        Modifier.border(
+                            1.dp,
+                            if (highlight) palette.primaryColor.copy(alpha = 0.55f) else chipRim,
+                            RoundedCornerShape(8.dp)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .clickable { onSuggestionClick(suggestion) }
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (suggestion.isFromCloud) {
+                    Icon(
+                        imageVector = Icons.Default.CloudDone,
+                        contentDescription = "Dictionary word",
+                        tint = palette.accentColor,
+                        modifier = Modifier
+                            .size(12.dp)
+                            .padding(end = 3.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                }
+                Text(
+                    text = previewText,
+                    color = palette.keyTextColor,
+                    fontSize = 14.sp,
+                    fontWeight = if (highlight) FontWeight.Bold else FontWeight.Medium,
+                    fontFamily = BanglaBodyFontFamily,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AlphaKeyboardPanel(
     uiState: KeyboardUiState,
     palette: KeyboardThemePalette,
@@ -1619,7 +1768,8 @@ private fun AlphaKeyboardPanel(
     val isBijoyClassic = uiState.activeLanguage == WordLanguage.BN && uiState.banglaMode == BanglaMode.BIJOY_CLASSIC
     val isBijoyAny = uiState.activeLanguage == WordLanguage.BN &&
         (uiState.banglaMode == BanglaMode.BIJOY || isBijoyClassic)
-    val isAvro = uiState.activeLanguage == WordLanguage.BN && uiState.banglaMode == BanglaMode.AVRO
+    val isAvro = uiState.activeLanguage == WordLanguage.BN &&
+        (uiState.banglaMode == BanglaMode.AVRO || uiState.banglaMode == BanglaMode.AVRO_EN_BN)
 
     val hiddenSecondaryEn = remember {
         mapOf(
@@ -1649,6 +1799,9 @@ private fun AlphaKeyboardPanel(
         )
     }
 
+    val mainKeyFontSp = (18 + ergoCfg.keyFontSizePreset.deltaSp).coerceIn(14, 22)
+    val numKeyFontSp = (14 + (ergoCfg.keyFontSizePreset.deltaSp / 2)).coerceIn(12, 17)
+
     Column(verticalArrangement = Arrangement.spacedBy(if (is3d) 7.dp else 6.dp)) {
         if (!hideCfg.hideNumberRow) {
             if (isBijoyClassic) {
@@ -1658,16 +1811,16 @@ private fun AlphaKeyboardPanel(
                         .testTag("bijoy_classic_extra_row"),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    BijoyLayoutEngine.classicExtraRow.forEach { glyph ->
-                        val numVariants = NumberHiddenKeys.variantsForNumberKey(glyph)
-                        val hint = if (!hideCfg.hideKeyHints) NumberHiddenKeys.hintForNumberKey(glyph) else null
+                    BijoyLayoutEngine.classicExtraRow.forEachIndexed { idx, glyph ->
+                        val numVariants = NumberHiddenKeys.bijoyRow1HiddenOptions(idx)
+                        val hint = if (!hideCfg.hideKeyHints) numVariants.getOrNull(1) else null
                         KeyButton(
                             label = glyph,
                             subLabel = hint,
                             palette = palette,
                             corner = keyCorner,
                             keyHeight = numberRowHeight,
-                            fontSizeSp = 13,
+                            fontSizeSp = (numKeyFontSp - 1).coerceAtLeast(11),
                             tactile3dEnabled = is3d,
                             modifier = Modifier.weight(1f),
                             overrideFont = overrideKeyFont ?: BanglaBodyFontFamily,
@@ -1701,7 +1854,7 @@ private fun AlphaKeyboardPanel(
                             palette = palette,
                             corner = keyCorner,
                             keyHeight = numberRowHeight,
-                            fontSizeSp = 14,
+                            fontSizeSp = numKeyFontSp,
                             tactile3dEnabled = is3d,
                             overrideFont = overrideKeyFont ?: if (uiState.activeLanguage == WordLanguage.BN) BanglaBodyFontFamily else null,
                             rootCoordinates = rootCoordinates,
@@ -1738,6 +1891,7 @@ private fun AlphaKeyboardPanel(
                         palette = palette,
                         corner = keyCorner,
                         keyHeight = keyHeight,
+                        fontSizeSp = mainKeyFontSp,
                         tactile3dEnabled = is3d,
                         modifier = Modifier.weight(1f),
                         overrideFont = overrideKeyFont ?: BanglaBodyFontFamily,
@@ -1773,6 +1927,7 @@ private fun AlphaKeyboardPanel(
                         palette = palette,
                         corner = keyCorner,
                         keyHeight = keyHeight,
+                        fontSizeSp = mainKeyFontSp,
                         tactile3dEnabled = is3d,
                         modifier = Modifier.weight(1f),
                         overrideFont = overrideKeyFont ?: BanglaBodyFontFamily,
@@ -1814,6 +1969,7 @@ private fun AlphaKeyboardPanel(
                         palette = palette,
                         corner = keyCorner,
                         keyHeight = keyHeight,
+                        fontSizeSp = mainKeyFontSp,
                         tactile3dEnabled = is3d,
                         modifier = Modifier.weight(1f),
                         overrideFont = overrideKeyFont ?: BanglaBodyFontFamily,
@@ -1866,6 +2022,7 @@ private fun AlphaKeyboardPanel(
                         palette = palette,
                         corner = keyCorner,
                         keyHeight = keyHeight,
+                        fontSizeSp = mainKeyFontSp,
                         tactile3dEnabled = is3d,
                         overrideFont = overrideKeyFont,
                         rootCoordinates = rootCoordinates,
@@ -1903,6 +2060,7 @@ private fun AlphaKeyboardPanel(
                         palette = palette,
                         corner = keyCorner,
                         keyHeight = keyHeight,
+                        fontSizeSp = mainKeyFontSp,
                         tactile3dEnabled = is3d,
                         overrideFont = overrideKeyFont,
                         rootCoordinates = rootCoordinates,
@@ -1953,6 +2111,7 @@ private fun AlphaKeyboardPanel(
                         palette = palette,
                         corner = keyCorner,
                         keyHeight = keyHeight,
+                        fontSizeSp = mainKeyFontSp,
                         tactile3dEnabled = is3d,
                         overrideFont = overrideKeyFont,
                         rootCoordinates = rootCoordinates,
@@ -1989,9 +2148,62 @@ private fun AlphaKeyboardPanel(
                 corner = keyCorner,
                 keyHeight = keyHeight,
                 tactile3dEnabled = is3d,
-                modifier = Modifier.weight(1.3f),
+                modifier = Modifier.weight(1.25f),
                 onClick = onSymbolsTap
             )
+            // Comma key placed in the former Emoji slot (left of Language/Spacebar)
+            KeyButton(
+                label = ",",
+                palette = palette,
+                corner = keyCorner,
+                keyHeight = keyHeight,
+                tactile3dEnabled = is3d,
+                rootCoordinates = rootCoordinates,
+                onPreviewChanged = onPreviewChanged,
+                modifier = Modifier
+                    .weight(0.9f)
+                    .testTag("ime_comma_key"),
+                onLongClick = if (!hideCfg.hideLongPressKeys) {
+                    { onShowHiddenOptions(",", listOf(";", ":", "?", "!", "—", "৳")) }
+                } else null,
+                onClick = { onSymbolTap(",") }
+            )
+            if (!hideCfg.hideLanguageKey) {
+                SpecialIconKey(
+                    icon = Icons.Default.Language,
+                    contentDescription = "Cycle language and Bangla layout",
+                    palette = palette,
+                    corner = keyCorner,
+                    keyHeight = keyHeight,
+                    isActive = uiState.activeLanguage == WordLanguage.BN,
+                    tactile3dEnabled = is3d,
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .testTag("ime_language_key"),
+                    onClick = onLanguageTap
+                )
+            }
+            SpaceGlideKeyButton(
+                label = when {
+                    uiState.activeLanguage == WordLanguage.EN -> "English"
+                    uiState.banglaMode == BanglaMode.AVRO -> "বাংলা • Avro"
+                    uiState.banglaMode == BanglaMode.AVRO_EN_BN -> "অভ্র ইং-বাং"
+                    uiState.banglaMode == BanglaMode.BIJOY -> "বাংলা • বিজয়"
+                    else -> "বিজয় Classic"
+                },
+                palette = palette,
+                corner = keyCorner,
+                keyHeight = keyHeight,
+                overrideFont = overrideKeyFont ?: if (uiState.activeLanguage == WordLanguage.BN) BanglaBodyFontFamily else null,
+                glideEnabled = ergoCfg.spacebarCursorGlideEnabled,
+                tactile3dEnabled = is3d,
+                modifier = Modifier
+                    .weight(3.5f)
+                    .testTag("ime_space_key"),
+                onSpaceTap = onSpaceTap,
+                onCursorGlide = onCursorGlide
+            )
+            // Emoji key swapped onto the right side beside period
             if (!hideCfg.hideEmojiKey) {
                 SpecialIconKey(
                     icon = Icons.Default.EmojiEmotions,
@@ -2001,42 +2213,12 @@ private fun AlphaKeyboardPanel(
                     keyHeight = keyHeight,
                     isActive = false,
                     tactile3dEnabled = is3d,
-                    modifier = Modifier.weight(1.0f),
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .testTag("ime_emoji_key"),
                     onClick = onEmojiPanelTap
                 )
             }
-            if (!hideCfg.hideLanguageKey) {
-                SpecialIconKey(
-                    icon = Icons.Default.Language,
-                    contentDescription = "Switch English and Bangla",
-                    palette = palette,
-                    corner = keyCorner,
-                    keyHeight = keyHeight,
-                    isActive = uiState.activeLanguage == WordLanguage.BN,
-                    tactile3dEnabled = is3d,
-                    modifier = Modifier.weight(1.0f),
-                    onClick = onLanguageTap
-                )
-            }
-            SpaceGlideKeyButton(
-                label = when {
-                    uiState.activeLanguage == WordLanguage.EN -> "English"
-                    uiState.banglaMode == BanglaMode.AVRO -> "বাংলা • Avro"
-                    uiState.banglaMode == BanglaMode.BIJOY -> "বাংলা • বিজয়"
-                    else -> "বাংলা • বিজয় Classic"
-                },
-                palette = palette,
-                corner = keyCorner,
-                keyHeight = keyHeight,
-                overrideFont = overrideKeyFont ?: if (uiState.activeLanguage == WordLanguage.BN) BanglaBodyFontFamily else null,
-                glideEnabled = ergoCfg.spacebarCursorGlideEnabled,
-                tactile3dEnabled = is3d,
-                modifier = Modifier
-                    .weight(3.8f)
-                    .testTag("ime_space_key"),
-                onSpaceTap = onSpaceTap,
-                onCursorGlide = onCursorGlide
-            )
             if (!hideCfg.hidePeriodKey) {
                 KeyButton(
                     label = if (uiState.activeLanguage == WordLanguage.BN) "।" else ".",
@@ -2047,7 +2229,9 @@ private fun AlphaKeyboardPanel(
                     overrideFont = BanglaBodyFontFamily,
                     rootCoordinates = rootCoordinates,
                     onPreviewChanged = onPreviewChanged,
-                    modifier = Modifier.weight(0.9f),
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .testTag("ime_period_key"),
                     onClick = {
                         if (isBijoyAny) onBijoyTap("।") else onCharTap('.')
                     }
@@ -2098,75 +2282,170 @@ private fun AlphaKeyboardPanel(
 
 @Composable
 private fun EmojiDrawerPanel(
+    recentEmojis: List<String>,
     palette: KeyboardThemePalette,
     tactile3dEnabled: Boolean,
     onEmojiSelected: (String) -> Unit,
     onBackToAlpha: () -> Unit,
     onBackspace: () -> Unit
 ) {
-    var selectedCategoryId by remember { mutableStateOf(EmojiSuggestionEngine.categories.first().id) }
-    val activeCategory = EmojiSuggestionEngine.categories.first { it.id == selectedCategoryId }
+    val recentTabId = "recent"
+    var selectedCategoryId by remember {
+        mutableStateOf(if (recentEmojis.isNotEmpty()) recentTabId else EmojiSuggestionEngine.categories.first().id)
+    }
+    var activeMoodId by remember { mutableStateOf<String?>(null) }
+
+    val selectedCategory = EmojiSuggestionEngine.categories.firstOrNull { it.id == selectedCategoryId }
+    val activeMood = EmojiSuggestionEngine.moodFilters.firstOrNull { it.id == activeMoodId }
+    val isKaomojiGrid = activeMood == null && selectedCategory?.isKaomoji == true
+    val emojisToShow = when {
+        activeMood != null -> activeMood.emojis
+        selectedCategoryId == recentTabId -> recentEmojis
+        else -> selectedCategory?.emojis ?: EmojiSuggestionEngine.categories.first().emojis
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(bottom = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SpecialTextKey(
                 label = "ABC",
                 palette = palette,
                 corner = 8.dp,
-                keyHeight = 38.dp,
+                keyHeight = 36.dp,
                 tactile3dEnabled = tactile3dEnabled,
-                modifier = Modifier.width(60.dp),
+                modifier = Modifier.width(52.dp),
                 onClick = onBackToAlpha
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                EmojiSuggestionEngine.categories.forEach { cat ->
-                    val selected = cat.id == selectedCategoryId
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (recentEmojis.isNotEmpty()) {
+                    val selected = activeMoodId == null && selectedCategoryId == recentTabId
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) palette.primaryColor else palette.specialKeyBgColor)
-                            .clickable { selectedCategoryId = cat.id }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .clickable {
+                                activeMoodId = null
+                                selectedCategoryId = recentTabId
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("emoji_cat_recent")
                     ) {
-                        Text(text = cat.icon, fontSize = 16.sp)
+                        Text(text = "🕒", fontSize = 15.sp)
+                    }
+                }
+                EmojiSuggestionEngine.categories.forEach { cat ->
+                    val selected = activeMoodId == null && cat.id == selectedCategoryId
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) palette.primaryColor else palette.specialKeyBgColor)
+                            .clickable {
+                                activeMoodId = null
+                                selectedCategoryId = cat.id
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("emoji_cat_${cat.id}")
+                    ) {
+                        Text(
+                            text = cat.icon,
+                            color = if (cat.isKaomoji) {
+                                if (selected) Color.White else palette.keyTextColor
+                            } else {
+                                Color.Unspecified
+                            },
+                            fontSize = if (cat.isKaomoji) 11.sp else 15.sp,
+                            fontWeight = if (cat.isKaomoji) FontWeight.Bold else FontWeight.Normal
+                        )
                     }
                 }
             }
             RepeatBackspaceKey(
                 palette = palette,
                 corner = 8.dp,
-                keyHeight = 38.dp,
+                keyHeight = 36.dp,
                 tactile3dEnabled = tactile3dEnabled,
-                modifier = Modifier.width(52.dp),
+                modifier = Modifier.width(50.dp),
                 onBackspace = onBackspace
             )
         }
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(8),
+        // Quick Mood Filter Bar for instant Bangla mood emoji lookup
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(166.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            items(activeCategory.emojis) { emoji ->
+            EmojiSuggestionEngine.moodFilters.forEach { mood ->
+                val selected = activeMoodId == mood.id
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
                         .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (selected) palette.accentColor
+                            else palette.keyBgColor.copy(alpha = 0.72f)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) palette.accentColor else palette.keyTextColor.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .clickable {
+                            activeMoodId = if (selected) null else mood.id
+                        }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                        .testTag("emoji_mood_${mood.id}")
+                ) {
+                    Text(
+                        text = mood.label,
+                        color = if (selected) Color.White else palette.keyTextColor.copy(alpha = 0.9f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = BanglaBodyFontFamily
+                    )
+                }
+            }
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(if (isKaomojiGrid) 3 else 8),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(146.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isKaomojiGrid) 6.dp else 4.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isKaomojiGrid) 6.dp else 4.dp)
+        ) {
+            items(emojisToShow) { emoji ->
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isKaomojiGrid) palette.keyBgColor else Color.Transparent)
                         .clickable { onEmojiSelected(emoji) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = emoji, fontSize = 22.sp)
+                    Text(
+                        text = emoji,
+                        color = if (isKaomojiGrid) palette.keyTextColor else Color.Unspecified,
+                        fontSize = if (isKaomojiGrid) 13.sp else 21.sp,
+                        fontWeight = if (isKaomojiGrid) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1
+                    )
                 }
             }
         }
     }
 }
+

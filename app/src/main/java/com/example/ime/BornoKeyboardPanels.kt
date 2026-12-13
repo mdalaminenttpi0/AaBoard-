@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
@@ -69,6 +70,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -518,9 +521,11 @@ internal fun SymbolsKeyboardPanel(
     onSpace: () -> Unit,
     onEnter: () -> Unit,
     onSwitchToAlpha: () -> Unit,
+    onEmojiPanelTap: (() -> Unit)? = null,
     onHideKeyboardClick: (() -> Unit)? = null
 ) {
-    var pageTwo by remember { mutableStateOf(false) }
+    // 0 = Main numbers & symbols, 1 = Extra symbols / Bangla vowels, 2 = Fractions, Superscripts & Subscripts (⅔⅓⅘⁶₆)
+    var pageIndex by remember { mutableStateOf(0) }
 
     val digits = if (isBangla) {
         listOf("১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০")
@@ -543,137 +548,229 @@ internal fun SymbolsKeyboardPanel(
     val sym2Page2 = listOf("±", "×", "÷", "√", "π", "≠", "≈", "∞", "—")
 
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        if (!pageTwo) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                digits.forEach { d ->
-                    val variants = NumberHiddenKeys.variantsForNumberKey(d)
-                    val hint = if (!hideConfig.hideKeyHints) NumberHiddenKeys.hintForNumberKey(d) else null
-                    KeyButton(
-                        label = d,
-                        subLabel = hint,
+        when (pageIndex) {
+            0 -> {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    digits.forEach { d ->
+                        val variants = NumberHiddenKeys.variantsForNumberKey(d)
+                        val hint = if (!hideConfig.hideKeyHints) NumberHiddenKeys.hintForNumberKey(d) else null
+                        KeyButton(
+                            label = d,
+                            subLabel = hint,
+                            palette = palette,
+                            corner = keyCorner,
+                            keyHeight = numberRowHeight,
+                            overrideFont = if (isBangla) BanglaBodyFontFamily else null,
+                            tactile3dEnabled = tactile3dEnabled,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sym_num_key_$d"),
+                            onLongClick = if (!hideConfig.hideLongPressKeys && variants.isNotEmpty()) {
+                                { onShowHiddenOptions(d, variants) }
+                            } else null,
+                            onClick = { onSymbolTap(d) }
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    sym1Page1.forEach { s ->
+                        KeyButton(
+                            label = s,
+                            palette = palette,
+                            corner = keyCorner,
+                            keyHeight = keyHeight,
+                            tactile3dEnabled = tactile3dEnabled,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSymbolTap(s) }
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SpecialTextKey(
+                        label = if (isBangla) "১⁄২" else "½²",
                         palette = palette,
                         corner = keyCorner,
-                        keyHeight = numberRowHeight,
-                        overrideFont = if (isBangla) BanglaBodyFontFamily else null,
+                        keyHeight = keyHeight,
                         tactile3dEnabled = tactile3dEnabled,
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("sym_num_key_$d"),
-                        onLongClick = if (!hideConfig.hideLongPressKeys && variants.isNotEmpty()) {
-                            { onShowHiddenOptions(d, variants) }
-                        } else null,
-                        onClick = { onSymbolTap(d) }
+                            .weight(1.35f)
+                            .testTag("symbols_page_toggle"),
+                        onClick = { pageIndex = 2 }
                     )
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                sym1Page1.forEach { s ->
-                    KeyButton(
-                        label = s,
+                    sym2Page1.forEach { s ->
+                        KeyButton(
+                            label = s,
+                            palette = palette,
+                            corner = keyCorner,
+                            keyHeight = keyHeight,
+                            tactile3dEnabled = tactile3dEnabled,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSymbolTap(s) }
+                        )
+                    }
+                    RepeatBackspaceKey(
                         palette = palette,
                         corner = keyCorner,
                         keyHeight = keyHeight,
                         tactile3dEnabled = tactile3dEnabled,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSymbolTap(s) }
+                        modifier = Modifier.weight(1.35f),
+                        onBackspace = onBackspace
                     )
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SpecialTextKey(
-                    label = if (isBangla) "অ-ঔ" else "=\\<",
-                    palette = palette,
-                    corner = keyCorner,
-                    keyHeight = keyHeight,
-                    tactile3dEnabled = tactile3dEnabled,
+
+            2 -> {
+                // Dedicated Fractions page: Bangla fractions/ordinals (১/২, ১/৩, ৪/৫, ১ম...) in Bangla, Unicode fractions/powers in English
+                val row1Items = if (isBangla) NumberHiddenKeys.banglaFractionsRow1 else NumberHiddenKeys.commonFractionsRow
+                val row2Items = if (isBangla) NumberHiddenKeys.banglaFractionsRow2 else NumberHiddenKeys.commonPowersRow
+                val row3Items = if (isBangla) NumberHiddenKeys.banglaOrdinalsRow else NumberHiddenKeys.commonSubscriptsRow.take(9)
+                val fontSp = if (isBangla) 12 else 15
+
+                Row(
                     modifier = Modifier
-                        .weight(1.35f)
-                        .testTag("symbols_page_toggle"),
-                    onClick = { pageTwo = true }
-                )
-                sym2Page1.forEach { s ->
-                    KeyButton(
-                        label = s,
-                        palette = palette,
-                        corner = keyCorner,
-                        keyHeight = keyHeight,
-                        tactile3dEnabled = tactile3dEnabled,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSymbolTap(s) }
-                    )
+                        .fillMaxWidth()
+                        .testTag("symbols_fractions_row"),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    row1Items.forEach { frac ->
+                        KeyButton(
+                            label = frac,
+                            palette = palette,
+                            corner = keyCorner,
+                            keyHeight = numberRowHeight,
+                            fontSizeSp = fontSp,
+                            overrideFont = if (isBangla) BanglaBodyFontFamily else null,
+                            tactile3dEnabled = tactile3dEnabled,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSymbolTap(frac) }
+                        )
+                    }
                 }
-                RepeatBackspaceKey(
-                    palette = palette,
-                    corner = keyCorner,
-                    keyHeight = keyHeight,
-                    tactile3dEnabled = tactile3dEnabled,
-                    modifier = Modifier.weight(1.35f),
-                    onBackspace = onBackspace
-                )
-            }
-        } else {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                sym0Page2.forEach { s ->
-                    KeyButton(
-                        label = s,
-                        palette = palette,
-                        corner = keyCorner,
-                        keyHeight = numberRowHeight,
-                        fontSizeSp = 15,
-                        overrideFont = if (isBangla) BanglaBodyFontFamily else null,
-                        tactile3dEnabled = tactile3dEnabled,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSymbolTap(s) }
-                    )
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                sym1Page2.forEach { s ->
-                    KeyButton(
-                        label = s,
-                        palette = palette,
-                        corner = keyCorner,
-                        keyHeight = keyHeight,
-                        fontSizeSp = 16,
-                        overrideFont = if (isBangla) BanglaBodyFontFamily else null,
-                        tactile3dEnabled = tactile3dEnabled,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSymbolTap(s) }
-                    )
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SpecialTextKey(
-                    label = "123",
-                    palette = palette,
-                    corner = keyCorner,
-                    keyHeight = keyHeight,
-                    tactile3dEnabled = tactile3dEnabled,
+                Row(
                     modifier = Modifier
-                        .weight(1.35f)
-                        .testTag("symbols_page_toggle"),
-                    onClick = { pageTwo = false }
-                )
-                sym2Page2.forEach { s ->
-                    KeyButton(
-                        label = s,
+                        .fillMaxWidth()
+                        .testTag("symbols_powers_row"),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    row2Items.forEach { item ->
+                        KeyButton(
+                            label = item,
+                            palette = palette,
+                            corner = keyCorner,
+                            keyHeight = keyHeight,
+                            fontSizeSp = if (isBangla) 12 else 16,
+                            overrideFont = if (isBangla) BanglaBodyFontFamily else null,
+                            tactile3dEnabled = tactile3dEnabled,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSymbolTap(item) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("symbols_subscripts_row"),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    SpecialTextKey(
+                        label = if (isBangla) "অ-ঔ" else "=\\<",
                         palette = palette,
                         corner = keyCorner,
                         keyHeight = keyHeight,
-                        fontSizeSp = 16,
                         tactile3dEnabled = tactile3dEnabled,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSymbolTap(s) }
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .testTag("symbols_page_toggle"),
+                        onClick = { pageIndex = 1 }
+                    )
+                    row3Items.forEach { item ->
+                        KeyButton(
+                            label = item,
+                            palette = palette,
+                            corner = keyCorner,
+                            keyHeight = keyHeight,
+                            fontSizeSp = if (isBangla) 12 else 16,
+                            overrideFont = if (isBangla) BanglaBodyFontFamily else null,
+                            tactile3dEnabled = tactile3dEnabled,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSymbolTap(item) }
+                        )
+                    }
+                    RepeatBackspaceKey(
+                        palette = palette,
+                        corner = keyCorner,
+                        keyHeight = keyHeight,
+                        tactile3dEnabled = tactile3dEnabled,
+                        modifier = Modifier.weight(1.35f),
+                        onBackspace = onBackspace
                     )
                 }
-                RepeatBackspaceKey(
-                    palette = palette,
-                    corner = keyCorner,
-                    keyHeight = keyHeight,
-                    tactile3dEnabled = tactile3dEnabled,
-                    modifier = Modifier.weight(1.35f),
-                    onBackspace = onBackspace
-                )
+            }
+
+            else -> {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    sym0Page2.forEach { s ->
+                        KeyButton(
+                            label = s,
+                            palette = palette,
+                            corner = keyCorner,
+                            keyHeight = numberRowHeight,
+                            fontSizeSp = 15,
+                            overrideFont = if (isBangla) BanglaBodyFontFamily else null,
+                            tactile3dEnabled = tactile3dEnabled,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSymbolTap(s) }
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    sym1Page2.forEach { s ->
+                        KeyButton(
+                            label = s,
+                            palette = palette,
+                            corner = keyCorner,
+                            keyHeight = keyHeight,
+                            fontSizeSp = 16,
+                            overrideFont = if (isBangla) BanglaBodyFontFamily else null,
+                            tactile3dEnabled = tactile3dEnabled,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSymbolTap(s) }
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SpecialTextKey(
+                        label = "123",
+                        palette = palette,
+                        corner = keyCorner,
+                        keyHeight = keyHeight,
+                        tactile3dEnabled = tactile3dEnabled,
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .testTag("symbols_page_toggle"),
+                        onClick = { pageIndex = 0 }
+                    )
+                    sym2Page2.forEach { s ->
+                        KeyButton(
+                            label = s,
+                            palette = palette,
+                            corner = keyCorner,
+                            keyHeight = keyHeight,
+                            fontSizeSp = 16,
+                            tactile3dEnabled = tactile3dEnabled,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSymbolTap(s) }
+                        )
+                    }
+                    RepeatBackspaceKey(
+                        palette = palette,
+                        corner = keyCorner,
+                        keyHeight = keyHeight,
+                        tactile3dEnabled = tactile3dEnabled,
+                        modifier = Modifier.weight(1.35f),
+                        onBackspace = onBackspace
+                    )
+                }
             }
         }
 
@@ -684,7 +781,7 @@ internal fun SymbolsKeyboardPanel(
                 corner = keyCorner,
                 keyHeight = keyHeight,
                 tactile3dEnabled = tactile3dEnabled,
-                modifier = Modifier.weight(1.6f),
+                modifier = Modifier.weight(1.5f),
                 onClick = onSwitchToAlpha
             )
             KeyButton(
@@ -693,7 +790,9 @@ internal fun SymbolsKeyboardPanel(
                 corner = keyCorner,
                 keyHeight = keyHeight,
                 tactile3dEnabled = tactile3dEnabled,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(0.95f)
+                    .testTag("sym_comma_key"),
                 onClick = { onSymbolTap(",") }
             )
             KeyButton(
@@ -703,9 +802,24 @@ internal fun SymbolsKeyboardPanel(
                 keyHeight = keyHeight,
                 fontSizeSp = 13,
                 tactile3dEnabled = tactile3dEnabled,
-                modifier = Modifier.weight(4f),
+                modifier = Modifier.weight(3.5f),
                 onClick = onSpace
             )
+            if (onEmojiPanelTap != null && !hideConfig.hideEmojiKey) {
+                SpecialIconKey(
+                    icon = Icons.Default.EmojiEmotions,
+                    contentDescription = "Emoji picker",
+                    palette = palette,
+                    corner = keyCorner,
+                    keyHeight = keyHeight,
+                    isActive = false,
+                    tactile3dEnabled = tactile3dEnabled,
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .testTag("sym_emoji_key"),
+                    onClick = onEmojiPanelTap
+                )
+            }
             if (!hideConfig.hidePeriodKey) {
                 KeyButton(
                     label = if (isBangla) "।" else ".",
@@ -713,7 +827,7 @@ internal fun SymbolsKeyboardPanel(
                     corner = keyCorner,
                     keyHeight = keyHeight,
                     tactile3dEnabled = tactile3dEnabled,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.95f),
                     onClick = { onSymbolTap(if (isBangla) "।" else ".") }
                 )
             }
@@ -738,7 +852,7 @@ internal fun SymbolsKeyboardPanel(
                 keyHeight = keyHeight,
                 isActive = true,
                 tactile3dEnabled = tactile3dEnabled,
-                modifier = Modifier.weight(1.6f),
+                modifier = Modifier.weight(1.5f),
                 onClick = onEnter
             )
         }
@@ -843,12 +957,13 @@ internal fun KeyButton(
             Text(
                 text = subLabel,
                 color = palette.accentColor.copy(alpha = 0.92f),
-                fontSize = 9.sp,
+                fontSize = if (subLabel.length >= 3) 7.sp else 9.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = BanglaBodyFontFamily,
+                maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 2.dp, end = 4.dp)
+                    .padding(top = 1.dp, end = 2.dp)
             )
         }
     }
@@ -969,18 +1084,17 @@ internal fun RepeatBackspaceKey(
     val latestBackspace by rememberUpdatedState(onBackspace)
     val latestSwipeDelete by rememberUpdatedState(onSwipeDeleteWord)
     val haptic = LocalHapticFeedback.current
-    val swipeThresholdPx = with(LocalDensity.current) { 30.dp.toPx() }
+    val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
 
     LaunchedEffect(isHeld) {
         if (isHeld) {
-            didRepeat = false
-            delay(360L)
+            delay(380L)
             var count = 0
             while (isHeld && !swipedWordInGesture) {
                 didRepeat = true
                 latestBackspace()
                 count++
-                delay(if (count > 10) 38L else 62L)
+                delay(if (count > 12) 34L else 62L)
             }
         }
     }
@@ -1008,34 +1122,43 @@ internal fun RepeatBackspaceKey(
                 )
             )
             .border(1.dp, topRim, RoundedCornerShape(corner))
+            .semantics {
+                onClick(label = "Backspace") {
+                    latestBackspace()
+                    true
+                }
+            }
             .pointerInput(swipeThresholdPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     isHeld = true
                     swipedWordInGesture = false
                     didRepeat = false
-                    var dragX = 0f
-                    var lastX = down.position.x
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            break
+                    // Delete immediately on finger-down for crisp, zero-lag backspace even on rapid taps
+                    latestBackspace()
+                    try {
+                        var dragX = 0f
+                        var lastX = down.position.x
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                break
+                            }
+                            val dx = change.position.x - lastX
+                            lastX = change.position.x
+                            dragX += dx
+                            if (!swipedWordInGesture && !didRepeat && latestSwipeDelete != null && dragX <= -swipeThresholdPx) {
+                                swipedWordInGesture = true
+                                change.consume()
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                latestSwipeDelete?.invoke()
+                            }
                         }
-                        val dx = change.position.x - lastX
-                        lastX = change.position.x
-                        dragX += dx
-                        if (!swipedWordInGesture && latestSwipeDelete != null && dragX <= -swipeThresholdPx) {
-                            swipedWordInGesture = true
-                            change.consume()
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            latestSwipeDelete?.invoke()
-                        }
+                    } finally {
+                        isHeld = false
                     }
-                    if (!swipedWordInGesture && !didRepeat) {
-                        latestBackspace()
-                    }
-                    isHeld = false
                 }
             }
             .testTag("ime_backspace_key"),

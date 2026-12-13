@@ -11,6 +11,7 @@ enum class WordLanguage { EN, BN }
 
 enum class BanglaMode(val label: String, val subtitle: String) {
     AVRO("Avro Phonetic", "Type English letters to get Bangla (e.g. ami -> আমি)"),
+    AVRO_EN_BN("অভ্র ইং-বাং", "Mix Bangla phonetic & English words together seamlessly"),
     BIJOY("Bijoy Unicode", "Modern Bijoy layout: consonant then vowel sign (ক + ি = কি)"),
     BIJOY_CLASSIC("বিজয় Classic", "Traditional Bijoy order: ি/ে/ৈ before consonant, link (্), & post-reph (র্)")
 }
@@ -98,13 +99,35 @@ enum class OneHandedMode(val label: String) {
     RIGHT("Right Hand")
 }
 
+enum class SuggestionCorrectionLevel(
+    val label: String,
+    val bnLabel: String,
+    val maxSuggestions: Int,
+    val autoCommitCorrections: Boolean,
+    val maxEditDistance: Int
+) {
+    LOW("Low", "কম", maxSuggestions = 2, autoCommitCorrections = false, maxEditDistance = 1),
+    MEDIUM("Medium", "মধ্যম", maxSuggestions = 4, autoCommitCorrections = true, maxEditDistance = 1),
+    HIGH("High", "বেশি", maxSuggestions = 6, autoCommitCorrections = true, maxEditDistance = 2)
+}
+
+enum class KeyFontSizePreset(val label: String, val bnLabel: String, val deltaSp: Int) {
+    SMALL("Small", "ছোট", -2),
+    NORMAL("Normal", "সাধারণ", 0),
+    LARGE("Large", "বড়", 2)
+}
+
 data class KeyboardErgonomicsConfig(
     val heightPreset: KeyboardHeightPreset = KeyboardHeightPreset.STANDARD,
     val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
     val keyPreviewPopupEnabled: Boolean = true,
     val spacebarCursorGlideEnabled: Boolean = true,
     val doubleSpacePunctuationEnabled: Boolean = true,
-    val tactile3dKeysEnabled: Boolean = true
+    val autoSpaceAfterPunctuationEnabled: Boolean = true,
+    val tactile3dKeysEnabled: Boolean = true,
+    val suggestionLevel: SuggestionCorrectionLevel = SuggestionCorrectionLevel.MEDIUM,
+    val keyClickSoundEnabled: Boolean = false,
+    val keyFontSizePreset: KeyFontSizePreset = KeyFontSizePreset.NORMAL
 )
 
 data class ClipboardItem(
@@ -260,6 +283,54 @@ object PresetKeyboardThemes {
             primaryHex = "#D97706",
             accentHex = "#FBBF24",
             cornerRadiusDp = 10,
+            isLight = false
+        ),
+        KeyboardThemePalette(
+            id = "padma_sunset",
+            name = "Padma Sunset",
+            surfaceHex = "#1F1020",
+            keyBgHex = "#311B33",
+            specialKeyBgHex = "#432546",
+            keyTextHex = "#FFF1F2",
+            primaryHex = "#F43F5E",
+            accentHex = "#FB923C",
+            cornerRadiusDp = 12,
+            isLight = false
+        ),
+        KeyboardThemePalette(
+            id = "sylhet_tea",
+            name = "Sylhet Tea",
+            surfaceHex = "#EAF4EE",
+            keyBgHex = "#FFFFFF",
+            specialKeyBgHex = "#D1E7DA",
+            keyTextHex = "#132A1F",
+            primaryHex = "#15803D",
+            accentHex = "#059669",
+            cornerRadiusDp = 12,
+            isLight = true
+        ),
+        KeyboardThemePalette(
+            id = "arctic_frost",
+            name = "Arctic Frost",
+            surfaceHex = "#ECF3FA",
+            keyBgHex = "#FFFFFF",
+            specialKeyBgHex = "#D6E4F2",
+            keyTextHex = "#0F172A",
+            primaryHex = "#2563EB",
+            accentHex = "#0284C7",
+            cornerRadiusDp = 10,
+            isLight = true
+        ),
+        KeyboardThemePalette(
+            id = "midnight_crimson",
+            name = "Crimson Noir",
+            surfaceHex = "#120B0D",
+            keyBgHex = "#221518",
+            specialKeyBgHex = "#341F24",
+            keyTextHex = "#FFE4E6",
+            primaryHex = "#DC2626",
+            accentHex = "#FB7185",
+            cornerRadiusDp = 8,
             isLight = false
         )
     )

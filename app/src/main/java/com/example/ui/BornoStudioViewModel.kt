@@ -383,7 +383,7 @@ class BornoStudioViewModel(
 
     fun addClipboardText(text: String) {
         cache.addClipboardText(text)
-        _statusMessage.value = "Copied to AaBoard Clipboard"
+        _statusMessage.value = "Copied to AA keyboard Clipboard"
     }
 
     private companion object {

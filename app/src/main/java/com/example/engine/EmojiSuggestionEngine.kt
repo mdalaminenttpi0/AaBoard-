@@ -6,20 +6,28 @@ data class EmojiCategory(
     val id: String,
     val label: String,
     val icon: String,
+    val emojis: List<String>,
+    val isKaomoji: Boolean = false
+)
+
+data class EmojiMoodFilter(
+    val id: String,
+    val label: String,
     val emojis: List<String>
 )
 
 /**
- * Bilingual English & Bangla contextual emoji recommender and categorized emoji picker data.
+ * Upgraded bilingual English & Bangla contextual emoji recommender, mood filter,
+ * 9 rich emoji categories (~220+ curated emojis), and expressive Kaomoji drawer data.
  */
 object EmojiSuggestionEngine {
 
     private val keywordEmojiMap: Map<String, List<String>> = mapOf(
         // Greetings & Love
-        "love" to listOf("❤️", "😍", "🥰"),
-        "ভালোবাসা" to listOf("❤️", "😍", "💖"),
+        "love" to listOf("❤️", "😍", "🥰", "🫶"),
+        "ভালোবাসা" to listOf("❤️", "😍", "💖", "🫶"),
         "bhalobasha" to listOf("❤️", "🥰", "💖"),
-        "heart" to listOf("❤️", "💓", "🫶"),
+        "heart" to listOf("❤️", "💓", "🫶", "❤️‍🔥"),
         "মন" to listOf("💖", "🫶", "✨"),
         "hi" to listOf("👋", "😊"),
         "hello" to listOf("👋", "😄", "✨"),
@@ -41,7 +49,7 @@ object EmojiSuggestionEngine {
         "হাসি" to listOf("😄", "😂", "😊"),
         "sad" to listOf("😢", "😔", "💔"),
         "কষ্ট" to listOf("😔", "😢", "💔"),
-        "কান্না" to listOf("😭", "😢"),
+        "কান্না" to listOf("😭", "😢", "🥹"),
         "angry" to listOf("😠", "😤", "🔥"),
         "রাগ" to listOf("😠", "😤"),
         "wow" to listOf("😮", "🤩", "🔥"),
@@ -51,7 +59,7 @@ object EmojiSuggestionEngine {
         "good" to listOf("👍", "😊", "✨"),
         "ভালো" to listOf("👍", "😊", "✨"),
         "সুন্দর" to listOf("😍", "🌸", "✨"),
-        "ok" to listOf("👌", "👍"),
+        "ok" to listOf("👌", "👍", "🫡"),
 
         // Time, Weather & Nature
         "morning" to listOf("🌅", "☀️", "☕"),
@@ -61,17 +69,18 @@ object EmojiSuggestionEngine {
         "rain" to listOf("🌧️", "☔", "⛈️"),
         "বৃষ্টি" to listOf("🌧️", "☔", "💧"),
         "sun" to listOf("☀️", "🌻"),
-        "flower" to listOf("🌸", "🌺", "🌹"),
-        "ফুল" to listOf("🌸", "🌺", "🌹"),
+        "flower" to listOf("🌸", "🌺", "🌹", "🪷"),
+        "ফুল" to listOf("🌸", "🌺", "🌹", "🪷"),
 
         // Food & Drink
-        "tea" to listOf("☕", "🫖"),
-        "cha" to listOf("☕", "🫖"),
-        "চা" to listOf("☕", "🫖"),
+        "tea" to listOf("☕", "🫖", "🍵"),
+        "cha" to listOf("☕", "🫖", "🍵"),
+        "চা" to listOf("☕", "🫖", "🍵"),
         "coffee" to listOf("☕", "🥐"),
         "food" to listOf("🍛", "😋", "🍽️"),
         "খাবার" to listOf("🍛", "😋", "🍽️"),
         "ভাত" to listOf("🍚", "🍛"),
+        "বিরিয়ানি" to listOf("🍛", "🍗", "😋"),
         "মাছ" to listOf("🐟", "🍛"),
         "cake" to listOf("🎂", "🍰", "🎉"),
 
@@ -81,12 +90,14 @@ object EmojiSuggestionEngine {
         "বাংলা" to listOf("🇧🇩", "✍️", "✨"),
         "dhaka" to listOf("🇧🇩", "🏙️"),
         "ঢাকা" to listOf("🇧🇩", "🏙️"),
-        "eid" to listOf("🌙", "✨", "🕌"),
-        "ঈদ" to listOf("🌙", "✨", "🕌"),
+        "eid" to listOf("🌙", "✨", "🕌", "🤲"),
+        "ঈদ" to listOf("🌙", "✨", "🕌", "🤲"),
         "birthday" to listOf("🎂", "🎉", "🥳"),
         "জন্মদিন" to listOf("🎂", "🎉", "🥳"),
         "congrats" to listOf("🎉", "👏", "🏆"),
         "শুভেচ্ছা" to listOf("💐", "🎉", "✨"),
+        "cricket" to listOf("🏏", "🇧🇩", "🏆"),
+        "ক্রিকেট" to listOf("🏏", "🇧🇩", "🏆"),
         "music" to listOf("🎵", "🎶", "🎧"),
         "গান" to listOf("🎵", "🎶", "🎤"),
         "book" to listOf("📚", "📖"),
@@ -96,15 +107,60 @@ object EmojiSuggestionEngine {
         "কাজ" to listOf("💼", "💻", "✅")
     )
 
+    val moodFilters: List<EmojiMoodFilter> = listOf(
+        EmojiMoodFilter(
+            id = "smile",
+            label = "হাসি",
+            emojis = listOf("😂", "🤣", "😄", "😊", "😁", "😆", "😅", "🥹", "😉", "😎", "🥳", "🤗", "😌", "😇", "🤩", "😜")
+        ),
+        EmojiMoodFilter(
+            id = "love",
+            label = "ভালোবাসা",
+            emojis = listOf("❤️", "❤️‍🔥", "🥰", "😍", "😘", "💖", "💕", "💓", "🫶", "💞", "💘", "🌹", "💐", "🤗", "💑", "✨")
+        ),
+        EmojiMoodFilter(
+            id = "wishes",
+            label = "শুভেচ্ছা",
+            emojis = listOf("🎉", "🎊", "🎂", "💐", "🙏", "🤲", "🌙", "✨", "🏆", "👏", "🥳", "🎈", "🎁", "🌟", "💫", "❤️")
+        ),
+        EmojiMoodFilter(
+            id = "bangla",
+            label = "বাংলা",
+            emojis = listOf("🇧🇩", "🌙", "🕌", "🤲", "🪔", "🪷", "🌸", "🌺", "🌧️", "☔", "🍵", "🍛", "🐟", "🏏", "🥁", "🪁")
+        ),
+        EmojiMoodFilter(
+            id = "food",
+            label = "চা/খাবার",
+            emojis = listOf("☕", "🍵", "🫖", "🍛", "🍚", "🍗", "🐟", "🥭", "🍌", "🍰", "🎂", "🍕", "🍔", "🍟", "🍜", "😋")
+        ),
+        EmojiMoodFilter(
+            id = "sad",
+            label = "কষ্ট",
+            emojis = listOf("😔", "😢", "😭", "💔", "🥹", "😞", "😟", "😓", "🥺", "😩", "😤", "😠", "🤕", "😴", "🌧️", "🙏")
+        )
+    )
+
     val categories: List<EmojiCategory> = listOf(
         EmojiCategory(
             id = "smileys",
             label = "Smileys",
             icon = "😊",
             emojis = listOf(
-                "😀", "😄", "😁", "😂", "🤣", "😊", "😇", "🥰",
-                "😍", "🤩", "😘", "😋", "😎", "🥳", "🤔", "😴",
-                "😔", "😢", "😭", "😤", "😠", "🤯", "🤗", "🫶"
+                "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂",
+                "🙂", "😉", "😊", "😇", "🥰", "😍", "🤩", "😘",
+                "😋", "😜", "🤪", "😎", "🤓", "🧐", "🥳", "🥹",
+                "🤔", "🤫", "🤭", "🫡", "😴", "😌", "😔", "😢",
+                "😭", "🥺", "😤", "😠", "🤯", "😱", "🤗", "🫶"
+            )
+        ),
+        EmojiCategory(
+            id = "hearts",
+            label = "Hearts & Love",
+            icon = "❤️",
+            emojis = listOf(
+                "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍",
+                "❤️‍🔥", "❤️‍🩹", "💔", "💖", "💗", "💓", "💞", "💕",
+                "💘", "💝", "💌", "🫶", "💑", "🌹", "💐", "✨"
             )
         ),
         EmojiCategory(
@@ -112,8 +168,9 @@ object EmojiSuggestionEngine {
             label = "Gestures",
             icon = "👋",
             emojis = listOf(
-                "👋", "👍", "👎", "👌", "✌️", "🤞", "🙏", "👏",
-                "🙌", "🤝", "💪", "✍️", "❤️", "💖", "💔", "🔥"
+                "👋", "🤚", "🖐️", "✋", "👌", "🤌", "🤏", "✌️",
+                "🤞", "🤟", "🤘", "🤙", "👍", "👎", "✊", "👊",
+                "👏", "🙌", "🫶", "🤲", "🤝", "🙏", "✍️", "💪"
             )
         ),
         EmojiCategory(
@@ -121,8 +178,29 @@ object EmojiSuggestionEngine {
             label = "Bangla & Fest",
             icon = "🇧🇩",
             emojis = listOf(
-                "🇧🇩", "🌙", "🕌", "🪔", "🌸", "🌺", "🪷", "🌿",
-                "🌧️", "☔", "🍵", "☕", "🍛", "🐟", "🎉", "🎂"
+                "🇧🇩", "🌙", "🕌", "🤲", "🪔", "🪷", "🌸", "🌺",
+                "🌻", "🌿", "🌧️", "☔", "🍵", "☕", "🍛", "🐟",
+                "🏏", "🥁", "🪁", "🎉", "🎊", "🎂", "🎁", "🏆"
+            )
+        ),
+        EmojiCategory(
+            id = "food",
+            label = "Food & Tea",
+            icon = "☕",
+            emojis = listOf(
+                "☕", "🍵", "🫖", "🧃", "🥤", "🍛", "🍚", "🍗",
+                "🐟", "🍤", "🍜", "🍲", "🍔", "🍕", "🍟", "🥪",
+                "🥭", "🍌", "🍉", "🍓", "🍰", "🎂", "🍩", "🍫"
+            )
+        ),
+        EmojiCategory(
+            id = "nature",
+            label = "Nature",
+            icon = "🌸",
+            emojis = listOf(
+                "🌸", "🌺", "🌹", "🪷", "🌻", "🌼", "🌷", "🌿",
+                "🍀", "🌳", "🌴", "☀️", "🌤️", "⛅", "🌧️", "⛈️",
+                "🌈", "🌙", "⭐", "🌟", "🔥", "💧", "🌊", "🦋"
             )
         ),
         EmojiCategory(
@@ -130,9 +208,32 @@ object EmojiSuggestionEngine {
             label = "Daily & Tech",
             icon = "✨",
             emojis = listOf(
-                "✨", "⭐", "⚡", "☀️", "🌈", "📚", "📖", "💻",
-                "📱", "🎧", "🎵", "💼", "🏠", "🚗", "✈️", "✅"
+                "✨", "⚡", "💥", "💯", "✅", "❌", "⚠️", "🔔",
+                "📚", "📖", "📝", "💻", "📱", "🎧", "🎵", "🎶",
+                "🎤", "📷", "💼", "🏠", "🚗", "✈️", "🚀", "⏰"
             )
+        ),
+        EmojiCategory(
+            id = "flags",
+            label = "Flags",
+            icon = "🌍",
+            emojis = listOf(
+                "🇧🇩", "🇮🇳", "🇵🇰", "🇸🇦", "🇦🇪", "🇶🇦", "🇰🇼", "🇲🇾",
+                "🇸🇬", "🇬🇧", "🇺🇸", "🇨🇦", "🇦🇺", "🇩🇪", "🇫🇷", "🇯🇵",
+                "🇰🇷", "🇹🇷", "🇪🇬", "🇮🇩", "🇳🇵", "🇱🇰", "🌍", "🕊️"
+            )
+        ),
+        EmojiCategory(
+            id = "kaomoji",
+            label = "Kaomoji",
+            icon = "◕‿◕",
+            emojis = listOf(
+                "(◕‿◕)", "(✿◠‿◠)", "(*^▽^*)", "(｡♥‿♥｡)",
+                "¯\\_(ツ)_/¯", "(╯°□°)╯", "(ง •̀_•́)ง", "(ಥ﹏ಥ)",
+                "(¬‿¬)", "(☞ﾟヮﾟ)☞", "ʕ•ᴥ•ʔ", "(づ｡◕‿‿◕｡)づ",
+                "(ノ^_^)ノ", "(•_•)", "(⊙_⊙)", "(≧◡≦)"
+            ),
+            isKaomoji = true
         )
     )
 

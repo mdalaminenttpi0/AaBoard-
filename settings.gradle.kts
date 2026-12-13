@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AaBoard"
+rootProject.name = "AA keyboard"
 
 include(":app")

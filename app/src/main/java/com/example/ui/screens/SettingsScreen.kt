@@ -58,6 +58,7 @@ import com.example.data.BanglaMode
 import com.example.data.KeyboardHeightPreset
 import com.example.data.KeyboardSettings
 import com.example.data.OneHandedMode
+import com.example.data.SuggestionCorrectionLevel
 import com.example.ui.BornoStudioViewModel
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOut
@@ -163,6 +164,27 @@ fun SettingsScreen(
                             viewModel.updateSettings { it.copy(autoCorrectEnabled = checked) }
                         }
                     )
+                    Text(
+                        text = "সাজেশন / কারেকশন মাত্রা (Suggestion Level)",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SuggestionCorrectionLevel.entries.forEach { level ->
+                            FilterChip(
+                                selected = ergonomicsConfig.suggestionLevel == level,
+                                onClick = {
+                                    viewModel.updateErgonomicsConfig { it.copy(suggestionLevel = level) }
+                                },
+                                label = { Text("${level.bnLabel} (${level.label})") },
+                                modifier = Modifier.testTag("suggestion_level_${level.name.lowercase()}")
+                            )
+                        }
+                    }
                     SettingToggleRow(
                         title = "Quick Emoji Suggestions Bar",
                         subtitle = "Hidden by default — show emoji bar under suggestions",

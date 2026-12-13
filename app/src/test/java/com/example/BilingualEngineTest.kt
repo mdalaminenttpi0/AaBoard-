@@ -12,10 +12,12 @@ import com.example.data.OneHandedMode
 import com.example.data.PresetKeyboardThemes
 import com.example.data.WordLanguage
 import com.example.engine.AvroPhoneticEngine
+import com.example.engine.BackspaceDeletionHelper
 import com.example.engine.BijoyLayoutEngine
 import com.example.engine.BilingualAutoCorrectEngine
 import com.example.engine.EmojiSuggestionEngine
 import com.example.engine.NumberHiddenKeys
+import com.example.engine.SmartClipboardHelper
 import com.example.engine.TextStyleEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,8 +133,8 @@ class BilingualEngineTest {
         val uniqueIds = TextStyleEngine.allStyles.map { it.id }.toSet()
         assertEquals(100, uniqueIds.size)
 
-        val styledEn = TextStyleEngine.applyStyle("AaBoard", TextStyleEngine.englishStyles.first().id)
-        assertNotEquals("AaBoard", styledEn)
+        val styledEn = TextStyleEngine.applyStyle("AA keyboard", TextStyleEngine.englishStyles.first().id)
+        assertNotEquals("AA keyboard", styledEn)
 
         val styledBn = TextStyleEngine.applyStyle("বাংলা", TextStyleEngine.banglaStyles.first().id)
         assertNotEquals("বাংলা", styledBn)
@@ -164,19 +166,26 @@ class BilingualEngineTest {
     fun numberHiddenKeys_provideFractionsAndSuperscriptsForEnglishAndBanglaDigits() {
         val oneVariants = NumberHiddenKeys.variantsForNumberKey("1")
         assertTrue(oneVariants.containsAll(listOf("¹", "½", "⅓", "¼", "⅕", "⅙", "⅛")))
-        assertEquals(oneVariants, NumberHiddenKeys.variantsForNumberKey("১"))
+
+        val banglaOneVariants = NumberHiddenKeys.variantsForNumberKey("১")
+        assertTrue(banglaOneVariants.containsAll(listOf("১⁄২", "১⁄৩", "১⁄৪", "১⁄৫", "১⁄৬", "১⁄৮", "১ম")))
 
         val twoVariants = NumberHiddenKeys.variantsForNumberKey("2")
         assertTrue(twoVariants.containsAll(listOf("²", "⅔", "⅖")))
-        assertEquals(twoVariants, NumberHiddenKeys.variantsForNumberKey("২"))
+        assertTrue(NumberHiddenKeys.variantsForNumberKey("২").containsAll(listOf("২⁄৩", "২⁄৫", "২য়")))
 
         assertTrue(NumberHiddenKeys.variantsForNumberKey("3").contains("⅜"))
+        assertTrue(NumberHiddenKeys.variantsForNumberKey("৩").containsAll(listOf("৩⁄৪", "৩⁄৫", "৩⁄৮", "৩য়")))
         assertTrue(NumberHiddenKeys.variantsForNumberKey("4").contains("⅘"))
+        assertTrue(NumberHiddenKeys.variantsForNumberKey("৪").containsAll(listOf("৪⁄৫", "৪⁄৭", "৪র্থ")))
         assertTrue(NumberHiddenKeys.variantsForNumberKey("0").containsAll(listOf("⁰", "ⁿ", "∅")))
+        assertTrue(NumberHiddenKeys.variantsForNumberKey("০").containsAll(listOf("°", "‰", "%", "৳")))
 
         assertEquals("²", NumberHiddenKeys.hintForNumberKey("2"))
+        assertEquals("১⁄২", NumberHiddenKeys.hintForNumberKey("১"))
+        assertEquals("২⁄৩", NumberHiddenKeys.hintForNumberKey("২"))
         assertTrue(NumberHiddenKeys.qwertyHiddenOptions('w', useBanglaDigit = false).containsAll(listOf("2", "²", "⅔")))
-        assertTrue(NumberHiddenKeys.qwertyHiddenOptions('q', useBanglaDigit = true).containsAll(listOf("১", "½", "⅓", "⅕")))
+        assertTrue(NumberHiddenKeys.qwertyHiddenOptions('q', useBanglaDigit = true).containsAll(listOf("১", "১⁄২", "১⁄৩", "১⁄৫")))
     }
 
     @Test
@@ -241,10 +250,14 @@ class BilingualEngineTest {
         assertEquals(4, NumberHiddenKeys.quickPhraseCategories.size)
         assertTrue(NumberHiddenKeys.quickPhraseCategories.all { it.phrases.isNotEmpty() })
 
-        assertEquals(8, PresetKeyboardThemes.presets.size)
+        assertEquals(12, PresetKeyboardThemes.presets.size)
         assertTrue(PresetKeyboardThemes.presets.any { it.id == "cox_ocean" })
         assertTrue(PresetKeyboardThemes.presets.any { it.id == "dhaka_cyber" })
         assertTrue(PresetKeyboardThemes.presets.any { it.id == "sonargaon_gold" })
+        assertTrue(PresetKeyboardThemes.presets.any { it.id == "padma_sunset" })
+        assertTrue(PresetKeyboardThemes.presets.any { it.id == "sylhet_tea" })
+        assertTrue(PresetKeyboardThemes.presets.any { it.id == "arctic_frost" })
+        assertTrue(PresetKeyboardThemes.presets.any { it.id == "midnight_crimson" })
 
         val nextBn = BilingualAutoCorrectEngine.suggestBangla(
             rawInputToken = "",
@@ -256,4 +269,138 @@ class BilingualEngineTest {
         )
         assertTrue(nextBn.any { it.text == "লিখছি" })
     }
+
+    @Test
+    fun banglaAvroAndBijoy_includeBanglaFractionsAndEnglishKeepsUnicodeFractions() {
+        // Every top-row Avro key (q..p) must expose Bangla-numeral fractions & ordinals
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('q').containsAll(listOf("১", "১⁄২", "১⁄৩", "১⁄৪", "১ম")))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('w').containsAll(listOf("২", "২⁄৩", "২⁄৫", "২য়")))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('e').containsAll(listOf("৩", "৩⁄৪", "৩⁄৫", "৩⁄৮", "এ")))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('r').containsAll(listOf("৪", "৪⁄৫", "৪র্থ", "র")))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('t').containsAll(listOf("৫", "৫⁄৬", "৫⁄৮", "ত")))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('y').containsAll(listOf("৬", "৬⁄৭", "৬⁄৯", "৬ষ্ঠ")))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('u').containsAll(listOf("৭", "৭⁄৮", "৭ম", "উ")))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('i').containsAll(listOf("৮", "৮⁄৯", "৮ম", "ই")))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('o').containsAll(listOf("৯", "৯⁄১০", "৯ম", "অ")))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('p').containsAll(listOf("০", "°", "%", "৳")))
+
+        // Bijoy row 1 & Bijoy Classic extra row expose Bangla-numeral fractions
+        assertTrue(NumberHiddenKeys.bijoyRow1HiddenOptions(0).containsAll(listOf("১", "১⁄২", "১⁄৩", "১⁄৪")))
+        assertTrue(NumberHiddenKeys.bijoyRow1HiddenOptions(1).containsAll(listOf("২", "২⁄৩", "২⁄৫", "২য়")))
+        assertTrue(NumberHiddenKeys.bijoyRow1HiddenOptions(3).containsAll(listOf("৪", "৪⁄৫", "৪র্থ")))
+        assertTrue(NumberHiddenKeys.bijoyRow1HiddenOptions(5).containsAll(listOf("৬", "৬⁄৭", "৬ষ্ঠ")))
+
+        // Dedicated English symbol rows keep Unicode fractions, superscripts, subscripts
+        assertTrue(NumberHiddenKeys.commonFractionsRow.containsAll(listOf("⅓", "⅔", "⅘")))
+        assertTrue(NumberHiddenKeys.commonPowersRow.contains("⁶"))
+        assertTrue(NumberHiddenKeys.commonSubscriptsRow.contains("₆"))
+
+        // Dedicated Bangla symbol rows expose Bangla-numeral fractions & ordinals
+        assertTrue(NumberHiddenKeys.banglaFractionsRow1.containsAll(listOf("১⁄২", "১⁄৩", "২⁄৩", "৪⁄৫")))
+        assertTrue(NumberHiddenKeys.banglaFractionsRow2.containsAll(listOf("১⁄৬", "৫⁄৬", "৭⁄৮", "১⁄১০")))
+        assertTrue(NumberHiddenKeys.banglaOrdinalsRow.containsAll(listOf("১ম", "২য়", "৪র্থ", "৯ম")))
+    }
+
+    @Test
+    fun suggestionLevelsAndAvroEnBn_workAsExpected() {
+        val low = BilingualAutoCorrectEngine.suggestEnglish(
+            rawToken = "teh",
+            previousWord = null,
+            cloudEntries = emptyList(),
+            autoCorrectEnabled = true,
+            suggestionLevel = com.example.data.SuggestionCorrectionLevel.LOW
+        )
+        assertTrue(low.size <= 2)
+        assertFalse(low.first().isAutoCorrect)
+
+        val medium = BilingualAutoCorrectEngine.suggestEnglish(
+            rawToken = "teh",
+            previousWord = null,
+            cloudEntries = emptyList(),
+            autoCorrectEnabled = true,
+            suggestionLevel = com.example.data.SuggestionCorrectionLevel.MEDIUM
+        )
+        assertTrue(medium.size <= 4)
+        assertEquals("the", medium.first().text)
+        assertTrue(medium.first().isAutoCorrect)
+
+        val high = BilingualAutoCorrectEngine.suggestEnglish(
+            rawToken = "",
+            previousWord = null,
+            cloudEntries = emptyList(),
+            autoCorrectEnabled = true,
+            suggestionLevel = com.example.data.SuggestionCorrectionLevel.HIGH
+        )
+        assertEquals(6, high.size)
+
+        // Avro ইং-বাং keeps common English words English-first with Bangla phonetic right beside it
+        val enInAvroEnBn = BilingualAutoCorrectEngine.suggestBangla(
+            rawInputToken = "hello",
+            transliteratedToken = "হেল্লো",
+            previousWord = null,
+            cloudEntries = emptyList(),
+            isAvro = false,
+            autoCorrectEnabled = true,
+            suggestionLevel = com.example.data.SuggestionCorrectionLevel.MEDIUM,
+            isAvroEnBn = true
+        )
+        assertEquals("hello", enInAvroEnBn.first().text)
+        assertTrue(enInAvroEnBn.first().isAutoCorrect)
+        assertTrue(enInAvroEnBn.any { it.text == "হেল্লো" })
+
+        // And keeps Bangla phonetic words Bangla-first with English fallback available
+        val bnInAvroEnBn = BilingualAutoCorrectEngine.suggestBangla(
+            rawInputToken = "ami",
+            transliteratedToken = "আমি",
+            previousWord = null,
+            cloudEntries = emptyList(),
+            isAvro = false,
+            autoCorrectEnabled = true,
+            suggestionLevel = com.example.data.SuggestionCorrectionLevel.MEDIUM,
+            isAvroEnBn = true
+        )
+        assertEquals("আমি", bnInAvroEnBn.first().text)
+        assertTrue(bnInAvroEnBn.first().isAutoCorrect)
+    }
+
+    @Test
+    fun backspaceDeletionHelper_handlesSingleCharsBanglaKarsAndComplexEmojis() {
+        assertEquals(0, BackspaceDeletionHelper.computeSingleDeleteLength(""))
+        assertEquals(1, BackspaceDeletionHelper.computeSingleDeleteLength("abc"))
+        assertEquals(1, BackspaceDeletionHelper.computeSingleDeleteLength("কি"))
+        assertEquals(2, BackspaceDeletionHelper.computeSingleDeleteLength("hi😊"))
+        assertEquals(2, BackspaceDeletionHelper.computeSingleDeleteLength("love❤️"))
+        assertEquals(4, BackspaceDeletionHelper.computeSingleDeleteLength("BD🇧🇩"))
+        assertEquals(4, BackspaceDeletionHelper.computeSingleDeleteLength("ok👍🏽"))
+        assertEquals(8, BackspaceDeletionHelper.computeSingleDeleteLength("👨‍👩‍👧"))
+    }
+
+    @Test
+    fun smartClipboardHelper_extractsBanglaAndEnglishOtpsAndBuildsPreviews() {
+        assertEquals("482910", SmartClipboardHelper.extractOtpCode("Your verification OTP is 482910."))
+        assertEquals("654321", SmartClipboardHelper.extractOtpCode("আপনার বিকাশ কোড 654321 ব্যবহার করুন"))
+        assertEquals("8492", SmartClipboardHelper.extractOtpCode("8492"))
+        assertEquals(null, SmartClipboardHelper.extractOtpCode("Hello, meeting at 10am tomorrow"))
+
+        val otpChip = SmartClipboardHelper.buildQuickPaste("Your OTP code is 773311")
+        assertTrue(otpChip != null && otpChip.isOtp)
+        assertEquals("773311", otpChip?.pasteText)
+        assertEquals("OTP: 773311", otpChip?.displayLabel)
+
+        val textChip = SmartClipboardHelper.buildQuickPaste("আমি এখন বাসায় যাচ্ছি বন্ধু")
+        assertTrue(textChip != null && !textChip.isOtp)
+        assertTrue(textChip!!.displayLabel.endsWith("…"))
+    }
+
+    @Test
+    fun emojiEngine_exposesNineCategoriesIncludingKaomojiAndMoodFilters() {
+        assertEquals(9, EmojiSuggestionEngine.categories.size)
+        assertTrue(EmojiSuggestionEngine.categories.any { it.id == "kaomoji" && it.isKaomoji && it.emojis.contains("(◕‿◕)") })
+        assertTrue(EmojiSuggestionEngine.categories.any { it.id == "hearts" && it.emojis.contains("❤️‍🔥") })
+        assertEquals(6, EmojiSuggestionEngine.moodFilters.size)
+        assertTrue(EmojiSuggestionEngine.moodFilters.any { it.id == "bangla" && it.emojis.contains("🇧🇩") })
+    }
 }
+
+
+

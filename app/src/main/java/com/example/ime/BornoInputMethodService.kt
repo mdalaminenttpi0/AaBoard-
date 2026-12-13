@@ -32,6 +32,7 @@ import com.example.data.KeyboardSettings
 import com.example.data.PresetKeyboardThemes
 import com.example.data.WordLanguage
 import com.example.data.ensureAppCheckForService
+import com.example.engine.BackspaceDeletionHelper
 import com.example.engine.FirebaseGeminiTranslator
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -42,7 +43,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Android System InputMethodService for BornoKey.
+ * Android System InputMethodService for AA keyboard.
  * Hosts Jetpack Compose BornoKeyboardView with full lifecycle/savedstate wiring,
  * real InputConnection integration, SpeechRecognizer voice typing, and Firestore dictionary save.
  */
@@ -89,7 +90,29 @@ class BornoInputMethodService : InputMethodService(),
         }
 
         override fun deleteBeforeCursor(count: Int) {
-            ic?.deleteSurroundingText(count, 0)
+            val conn = ic ?: return
+            if (count <= 0) return
+            val selected = conn.getSelectedText(0)
+            if (!selected.isNullOrEmpty()) {
+                conn.commitText("", 1)
+                return
+            }
+            if (count == 1) {
+                val before = conn.getTextBeforeCursor(24, 0)?.toString().orEmpty()
+                val delLen = BackspaceDeletionHelper.computeSingleDeleteLength(before)
+                if (delLen > 0) {
+                    val deleted = conn.deleteSurroundingText(delLen, 0)
+                    if (!deleted) {
+                        conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                        conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                    }
+                } else {
+                    conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                    conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                }
+            } else {
+                conn.deleteSurroundingText(count, 0)
+            }
         }
 
         override fun getCharBeforeCursor(): Char? {
@@ -198,8 +221,13 @@ class BornoInputMethodService : InputMethodService(),
                     onVoiceTap = {
                         if (voiceState is VoiceTypingState.Listening) {
                             voiceManager.stopListening()
-                        } else if (voiceState is VoiceTypingState.Error || voiceState is VoiceTypingState.PermissionRequired) {
-                            voiceManager.dismissError()
+                        } else if (!voiceManager.hasMicPermission()) {
+                            voiceManager.startListening(uiState.activeLanguage)
+                            val intent = Intent(this@BornoInputMethodService, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                putExtra(EXTRA_REQUEST_MIC_PERMISSION, true)
+                            }
+                            startActivity(intent)
                         } else {
                             voiceManager.startListening(uiState.activeLanguage)
                         }
@@ -222,7 +250,7 @@ class BornoInputMethodService : InputMethodService(),
                         startActivity(intent)
                     },
                     onCopyTranslatedText = { translated ->
-                        clipboardManager?.setPrimaryClip(ClipData.newPlainText("AaBoard Translation", translated))
+                        clipboardManager?.setPrimaryClip(ClipData.newPlainText("AA keyboard Translation", translated))
                         cache.addClipboardText(translated)
                     }
                 )
@@ -236,6 +264,27 @@ class BornoInputMethodService : InputMethodService(),
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         controller.syncFromCache()
         controller.resetSession()
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        val hasComposingInController = controller.uiState.value.composingRaw.isNotEmpty()
+        if (hasComposingInController) {
+            val noCandidates = candidatesStart == -1 && candidatesEnd == -1
+            val cursorOutsideCandidates = newSelStart < candidatesStart || newSelEnd > candidatesEnd
+            if (noCandidates || cursorOutsideCandidates || newSelStart != newSelEnd) {
+                controller.onExternalSelectionChanged()
+            }
+        } else if (newSelStart != oldSelStart || newSelEnd != oldSelEnd) {
+            controller.onExternalSelectionChanged()
+        }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -262,6 +311,7 @@ class BornoInputMethodService : InputMethodService(),
                 val text = clip.getItemAt(0).coerceToText(this)?.toString().orEmpty()
                 if (text.isNotBlank()) {
                     cache.addClipboardText(text)
+                    controller.onClipboardCopied(text)
                 }
             }
         } catch (_: Exception) {

@@ -24,7 +24,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 
-private const val MAIN_TAG = "AaBoardMain"
+private const val MAIN_TAG = "AAKeyboardMain"
 
 class MainActivity : ComponentActivity() {
 

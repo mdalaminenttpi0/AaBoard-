@@ -1,10 +1,10 @@
 <resources>
-    <string name="app_name">AaBoard</string>
-    <string name="ime_service_name">AaBoard Keyboard</string>
+    <string name="app_name">AA keyboard</string>
+    <string name="ime_service_name">AA keyboard</string>
     <string name="ime_subtype_en">English (US)</string>
     <string name="ime_subtype_bn">Bangla (Avro &amp; Bijoy)</string>
 
-    <string name="auth_headline">AaBoard</string>
+    <string name="auth_headline">AA keyboard</string>
     <string name="auth_subtitle">Seamless English &amp; Bangla (Avro + Bijoy) typing with cloud dictionary sync</string>
     <string name="auth_sign_in_google">Sign in with Google</string>
     <string name="auth_security_note">Your personal dictionary, shortcuts, and custom themes sync privately to your Google account.</string>
@@ -16,8 +16,8 @@
     <string name="nav_settings">Settings</string>
 
     <string name="ime_status_title">Keyboard Setup</string>
-    <string name="ime_enable_action">Enable AaBoard</string>
-    <string name="ime_select_action">Select AaBoard</string>
+    <string name="ime_enable_action">Enable AA keyboard</string>
+    <string name="ime_select_action">Select AA keyboard</string>
     <string name="ime_ready_badge">Active System Keyboard</string>
     <string name="ime_enabled_badge">Enabled — Tap Select</string>
     <string name="ime_disabled_badge">Not Enabled Yet</string>

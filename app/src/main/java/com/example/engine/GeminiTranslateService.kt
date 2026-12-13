@@ -123,17 +123,75 @@ class FirebaseGeminiTranslator : GeminiTranslator {
 
             if (translated.isNotBlank()) {
                 emit(TranslateUiState.Success(translated))
-            } else {
-                emit(TranslateUiState.Error("Translation returned an empty response. Please try again."))
+                return@flow
             }
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Translation timed out after fallback attempt", e)
-            emit(TranslateUiState.Error("Translation timed out. Check your network and try again."))
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                Log.w(TAG, "Firebase AI translation timed out; trying direct HTTPS translation fallback", e)
+            } else {
+                throw e
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Firebase AI translation failed (${e.javaClass.simpleName}: ${e.message}); trying HTTPS translation fallback", e)
+        }
+
+        // Real HTTPS translation fallback for sideloaded builds where Play Integrity / Debug App Check is unregistered
+        val httpsResult = try {
+            translateViaPublicHttps(
+                text = trimmed,
+                sourceLanguage = sourceLanguage,
+                targetLanguage = resolvedTarget
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Translation failed", e)
-            emit(TranslateUiState.Error(e.localizedMessage ?: "Translation failed. Please try again."))
+            Log.e(TAG, "HTTPS translation fallback failed", e)
+            null
+        }
+
+        if (!httpsResult.isNullOrBlank()) {
+            emit(TranslateUiState.Success(httpsResult))
+        } else {
+            emit(
+                TranslateUiState.Error(
+                    "অনুবাদ ব্যর্থ হয়েছে। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"
+                )
+            )
+        }
+    }
+
+    private suspend fun translateViaPublicHttps(
+        text: String,
+        sourceLanguage: TranslateLanguage,
+        targetLanguage: TranslateLanguage
+    ): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val sl = java.net.URLEncoder.encode(sourceLanguage.code, "UTF-8")
+        val tl = java.net.URLEncoder.encode(targetLanguage.code, "UTF-8")
+        val q = java.net.URLEncoder.encode(text, "UTF-8")
+        val endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=$sl&tl=$tl&dt=t&q=$q"
+        val connection = (java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8_000
+            readTimeout = 10_000
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            if (connection.responseCode !in 200..299) {
+                return@withContext null
+            }
+            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val root = org.json.JSONArray(body)
+            val sentences = root.optJSONArray(0) ?: return@withContext null
+            val sb = StringBuilder()
+            for (i in 0 until sentences.length()) {
+                val segment = sentences.optJSONArray(i)
+                val part = segment?.optString(0).orEmpty()
+                sb.append(part)
+            }
+            sb.toString().trim().takeIf { it.isNotEmpty() }
+        } finally {
+            connection.disconnect()
         }
     }
 

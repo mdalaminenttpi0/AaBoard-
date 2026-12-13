@@ -1,6 +1,7 @@
 package com.example.engine
 
 import com.example.data.DictionaryEntry
+import com.example.data.SuggestionCorrectionLevel
 import com.example.data.WordLanguage
 import kotlin.math.abs
 import kotlin.math.min
@@ -124,11 +125,30 @@ object BilingualAutoCorrectEngine {
         "than", "then", "now", "look", "only", "come", "its", "over", "think", "also",
         "back", "after", "use", "two", "how", "our", "work", "first", "well", "way",
         "even", "new", "want", "because", "any", "these", "give", "day", "most", "us",
-        "hello", "thanks", "thank", "please", "sorry", "morning", "evening", "night",
-        "today", "tomorrow", "yesterday", "happy", "love", "friend", "family", "home",
-        "phone", "message", "keyboard", "language", "bangla", "english", "beautiful",
-        "wonderful", "awesome", "great", "perfect", "welcome", "meeting",
+        "hello", "hi", "hey", "bye", "ok", "okay", "yes", "bro", "sir", "boss",
+        "thanks", "thank", "please", "sorry", "morning", "evening", "night",
+        "today", "tomorrow", "yesterday", "happy", "birthday", "love", "friend", "family", "home",
+        "phone", "call", "video", "message", "keyboard", "language", "bangla", "english", "beautiful",
+        "wonderful", "awesome", "great", "perfect", "welcome", "meeting", "office", "class", "exam",
+        "result", "number", "link", "file", "app", "update", "check", "send", "wait", "done",
+        "busy", "free", "open", "close", "start", "stop", "share", "translate", "voice",
         "project", "schedule", "coffee", "lunch", "dinner", "weather", "music", "photo"
+    )
+
+    private val englishCoreWordSet: Set<String> = englishCoreWords.map { it.lowercase() }.toSet()
+
+    // Words that are very common in Bangla phonetic Romanization and should stay Bangla-first in Avro ইং-বাং
+    private val banglaPriorityRomanWords: Set<String> = setOf(
+        "ami", "tumi", "apni", "amra", "amar", "tomar", "apnar", "kemon", "bhalo", "valo",
+        "achi", "achen", "bangla", "bangladesh", "dhaka", "dhonnobad", "shuvo", "sokal",
+        "rat", "aj", "kal", "ekhon", "pore", "age", "keno", "kothay", "kokhon", "kivabe",
+        "ki", "na", "ha", "hya", "ji", "vai", "bhai", "bon", "ma", "baba", "bondhu",
+        "bari", "kaj", "somoy", "din", "mon", "gan", "boi", "khabar", "cha", "pani",
+        "vat", "mach", "onek", "ektu", "sathe", "jonno", "theke", "kore", "korchi",
+        "jacchi", "dekhchi", "bolchi", "likhchi", "jani", "pari", "chai", "dorkar",
+        "salam", "assalamu", "alaikum", "inshallah", "mashallah", "alhamdulillah",
+        "khub", "sundor", "darun", "chomotkar", "bhalobasha", "valobasha", "bhalobashi",
+        "do", "go", "no", "so", "to", "me", "he", "we", "be", "or", "an", "in", "on", "at", "by", "up", "if", "as", "it", "us", "my"
     )
 
     private val banglaCoreWords = listOf(
@@ -150,35 +170,39 @@ object BilingualAutoCorrectEngine {
 
     // Common next-word pairs for fluid bilingual typing
     private val nextWordPairs = mapOf(
-        "how" to listOf("are", "is", "much"),
-        "are" to listOf("you", "we", "they"),
-        "thank" to listOf("you", "god", "you!"),
-        "good" to listOf("morning", "night", "luck"),
-        "i" to listOf("am", "have", "will"),
-        "i'm" to listOf("good", "on", "ready"),
-        "happy" to listOf("birthday", "new", "to"),
-        "see" to listOf("you", "soon", "tomorrow"),
-        "কেমন" to listOf("আছেন", "আছো", "লাগছে"),
-        "আমি" to listOf("ভালো", "বাংলায়", "এখন"),
-        "ভালো" to listOf("আছি", "লাগছে", "থাকবেন"),
-        "শুভ" to listOf("সকাল", "রাত্রি", "জন্মদিন"),
-        "অনেক" to listOf("ধন্যবাদ", "ভালো", "সুন্দর"),
-        "ধন্যবাদ" to listOf("ভাই", "আপনাকে", "অনেক"),
+        "how" to listOf("are", "is", "much", "about", "was"),
+        "are" to listOf("you", "we", "they", "doing", "ready"),
+        "thank" to listOf("you", "god", "you!", "you so much"),
+        "good" to listOf("morning", "night", "luck", "evening", "job"),
+        "i" to listOf("am", "have", "will", "think", "need"),
+        "i'm" to listOf("good", "on", "ready", "sorry", "here"),
+        "happy" to listOf("birthday", "new", "to", "day", "moment"),
+        "see" to listOf("you", "soon", "tomorrow", "later"),
+        "কেমন" to listOf("আছেন", "আছো", "লাগছে", "চলছে", "হয়েছে"),
+        "আমি" to listOf("ভালো", "বাংলায়", "এখন", "তোমাকে", "একটু"),
+        "ভালো" to listOf("আছি", "লাগছে", "থাকবেন", "হয়েছে", "কথা"),
+        "শুভ" to listOf("সকাল", "রাত্রি", "জন্মদিন", "সন্ধ্যা", "দিন"),
+        "অনেক" to listOf("ধন্যবাদ", "ভালো", "সুন্দর", "খুশি", "সময়"),
+        "ধন্যবাদ" to listOf("ভাই", "আপনাকে", "অনেক", "বন্ধু"),
         "আসসালামু" to listOf("আলাইকুম", "আলাইকুম।", "ওয়ালাইকুম"),
         "ঈদ" to listOf("মোবারক", "শুভেচ্ছা", "আনন্দ"),
-        "বাংলায়" to listOf("লিখছি", "কথা", "টাইপ")
+        "বাংলায়" to listOf("লিখছি", "কথা", "টাইপ", "অনুবাদ")
     )
 
     fun suggestEnglish(
         rawToken: String,
         previousWord: String?,
         cloudEntries: List<DictionaryEntry>,
-        autoCorrectEnabled: Boolean
+        autoCorrectEnabled: Boolean,
+        suggestionLevel: SuggestionCorrectionLevel = SuggestionCorrectionLevel.MEDIUM
     ): List<WordSuggestion> {
+        val maxResults = suggestionLevel.maxSuggestions
+        val effectiveAutoCorrect = autoCorrectEnabled && suggestionLevel.autoCommitCorrections
+
         if (rawToken.isBlank()) {
             val next = previousWord?.lowercase()?.let { nextWordPairs[it] }
-                ?: listOf("I", "Thanks", "Hello")
-            return next.map { WordSuggestion(text = it) }
+                ?: listOf("I", "Thanks", "Hello", "Good", "Please", "Yes")
+            return next.take(maxResults).map { WordSuggestion(text = it) }
         }
 
         val lower = rawToken.lowercase()
@@ -194,7 +218,7 @@ object BilingualAutoCorrectEngine {
                     suggestions.add(
                         WordSuggestion(
                             text = entry.word,
-                            isAutoCorrect = autoCorrectEnabled,
+                            isAutoCorrect = effectiveAutoCorrect,
                             isFromCloud = true,
                             shortcutTrigger = entry.shortcut
                         )
@@ -205,14 +229,14 @@ object BilingualAutoCorrectEngine {
         // 2. Direct typo map correction
         val directCorrection = englishTypoCorrections[lower]?.let { matchCase(it, rawToken) }
         if (directCorrection != null && seen.add(directCorrection)) {
-            suggestions.add(WordSuggestion(text = directCorrection, isAutoCorrect = autoCorrectEnabled))
+            suggestions.add(WordSuggestion(text = directCorrection, isAutoCorrect = effectiveAutoCorrect))
         }
 
         // 3. Cloud dictionary prefix matches
         cloudEntries
             .filter { it.language == WordLanguage.EN.name && it.word.startsWith(lower, ignoreCase = true) }
             .sortedByDescending { it.frequency }
-            .take(3)
+            .take(maxResults)
             .forEach { entry ->
                 if (seen.add(entry.word)) {
                     suggestions.add(WordSuggestion(text = entry.word, isFromCloud = true))
@@ -223,7 +247,7 @@ object BilingualAutoCorrectEngine {
         englishCoreWords
             .filter { it.startsWith(lower, ignoreCase = true) }
             .sortedBy { it.length }
-            .take(4)
+            .take(maxResults)
             .forEach { word ->
                 val formatted = matchCase(word, rawToken)
                 if (seen.add(formatted)) {
@@ -232,28 +256,39 @@ object BilingualAutoCorrectEngine {
             }
 
         // 5. Fuzzy edit-distance correction if no exact word match
+        val allowedFuzzyDist = when (suggestionLevel) {
+            SuggestionCorrectionLevel.LOW -> 1
+            SuggestionCorrectionLevel.MEDIUM -> 2
+            SuggestionCorrectionLevel.HIGH -> 2
+        }
         if (lower.length >= 3 && englishCoreWords.none { it.equals(lower, ignoreCase = true) }) {
             val allWords = (cloudEntries.filter { it.language == WordLanguage.EN.name }.map { it.word } + englishCoreWords).distinct()
-            val bestFuzzy = allWords
-                .filter { abs(it.length - lower.length) <= 2 }
+            val fuzzyMatches = allWords
+                .filter { abs(it.length - lower.length) <= allowedFuzzyDist }
                 .map { it to damerauLevenshtein(lower, it.lowercase()) }
-                .filter { it.second in 1..2 }
-                .minByOrNull { it.second }
-                ?.first
-            if (bestFuzzy != null) {
-                val formatted = matchCase(bestFuzzy, rawToken)
+                .filter { it.second in 1..allowedFuzzyDist }
+                .sortedBy { it.second }
+                .take(if (suggestionLevel == SuggestionCorrectionLevel.HIGH) 3 else 1)
+
+            fuzzyMatches.forEachIndexed { idx, (fuzzyWord, _) ->
+                val formatted = matchCase(fuzzyWord, rawToken)
                 if (seen.add(formatted)) {
-                    suggestions.add(0, WordSuggestion(text = formatted, isAutoCorrect = autoCorrectEnabled))
+                    val shouldAutoCorrect = effectiveAutoCorrect && idx == 0
+                    if (idx == 0) {
+                        suggestions.add(0, WordSuggestion(text = formatted, isAutoCorrect = shouldAutoCorrect))
+                    } else {
+                        suggestions.add(WordSuggestion(text = formatted, isAutoCorrect = false))
+                    }
                 }
             }
         }
 
         // Ensure raw token is selectable if not already present (allows tapping to keep raw word)
-        if (seen.add(rawToken) && suggestions.size < 4) {
+        if (seen.add(rawToken) && suggestions.size < maxResults) {
             suggestions.add(WordSuggestion(text = rawToken))
         }
 
-        return suggestions.take(4)
+        return suggestions.take(maxResults)
     }
 
     fun suggestBangla(
@@ -262,12 +297,21 @@ object BilingualAutoCorrectEngine {
         previousWord: String?,
         cloudEntries: List<DictionaryEntry>,
         isAvro: Boolean,
-        autoCorrectEnabled: Boolean
+        autoCorrectEnabled: Boolean,
+        suggestionLevel: SuggestionCorrectionLevel = SuggestionCorrectionLevel.MEDIUM,
+        isAvroEnBn: Boolean = false
     ): List<WordSuggestion> {
+        val maxResults = suggestionLevel.maxSuggestions
+        val effectiveAutoCorrect = autoCorrectEnabled && suggestionLevel.autoCommitCorrections
+
         if (rawInputToken.isBlank() && transliteratedToken.isBlank()) {
-            val next = previousWord?.let { nextWordPairs[it] }
-                ?: listOf("আমি", "কেমন", "ধন্যবাদ")
-            return next.map { WordSuggestion(text = it) }
+            val next = previousWord?.let { nextWordPairs[it] ?: nextWordPairs[it.lowercase()] }
+                ?: if (isAvroEnBn) {
+                    listOf("আমি", "Hello", "কেমন", "Thanks", "ধন্যবাদ", "Ok")
+                } else {
+                    listOf("আমি", "কেমন", "ধন্যবাদ", "ভালো", "শুভ", "আপনি")
+                }
+            return next.take(maxResults).map { WordSuggestion(text = it) }
         }
 
         val suggestions = mutableListOf<WordSuggestion>()
@@ -285,7 +329,7 @@ object BilingualAutoCorrectEngine {
                     suggestions.add(
                         WordSuggestion(
                             text = entry.word,
-                            isAutoCorrect = autoCorrectEnabled,
+                            isAutoCorrect = effectiveAutoCorrect,
                             isFromCloud = true,
                             shortcutTrigger = entry.shortcut
                         )
@@ -294,23 +338,75 @@ object BilingualAutoCorrectEngine {
             }
 
         // 2. Avro phonetic candidates
-        val phoneticVariants = if (isAvro) {
+        val phoneticVariants = if (isAvro || isAvroEnBn) {
             AvroPhoneticEngine.generateCandidates(rawInputToken)
         } else {
             listOf(transliteratedToken)
         }
-
         val primaryBangla = phoneticVariants.firstOrNull().orEmpty().ifBlank { transliteratedToken }
+
+        // 2b. Avro ইং-বাং bilingual English detection
+        val lowerRaw = rawInputToken.lowercase()
+        val englishMatchesForEnBn = if (isAvroEnBn && rawInputToken.isNotBlank()) {
+            suggestEnglish(
+                rawToken = rawInputToken,
+                previousWord = previousWord,
+                cloudEntries = cloudEntries,
+                autoCorrectEnabled = autoCorrectEnabled,
+                suggestionLevel = suggestionLevel
+            )
+        } else {
+            emptyList()
+        }
+        val isRecognizedEnglishWord = isAvroEnBn &&
+            lowerRaw.length >= 2 &&
+            lowerRaw !in banglaPriorityRomanWords &&
+            (
+                lowerRaw in englishCoreWordSet ||
+                    englishTypoCorrections.containsKey(lowerRaw) ||
+                    cloudEntries.any { it.language == WordLanguage.EN.name && it.word.equals(lowerRaw, ignoreCase = true) }
+                )
+
+        if (isRecognizedEnglishWord) {
+            val topEnglish = englishMatchesForEnBn.firstOrNull()?.text ?: rawInputToken
+            if (seen.add(topEnglish)) {
+                suggestions.add(
+                    WordSuggestion(
+                        text = topEnglish,
+                        isAutoCorrect = true
+                    )
+                )
+            }
+        }
 
         // 3. Bangla spelling auto-correction
         val spellingFix = banglaSpellingCorrections[primaryBangla]
         if (spellingFix != null && spellingFix != primaryBangla && seen.add(spellingFix)) {
-            suggestions.add(WordSuggestion(text = spellingFix, isAutoCorrect = autoCorrectEnabled))
+            suggestions.add(
+                WordSuggestion(
+                    text = spellingFix,
+                    isAutoCorrect = effectiveAutoCorrect && !isRecognizedEnglishWord
+                )
+            )
         }
 
         // 4. Primary phonetic/Bijoy result
         if (primaryBangla.isNotBlank() && seen.add(primaryBangla)) {
-            suggestions.add(WordSuggestion(text = primaryBangla, isAutoCorrect = isAvro))
+            suggestions.add(
+                WordSuggestion(
+                    text = primaryBangla,
+                    isAutoCorrect = (isAvro || isAvroEnBn) && !isRecognizedEnglishWord
+                )
+            )
+        }
+
+        // 4b. In Avro ইং-বাং, surface English suggestions right beside primary Bangla
+        if (isAvroEnBn && englishMatchesForEnBn.isNotEmpty()) {
+            englishMatchesForEnBn.take(2).forEach { enSug ->
+                if (seen.add(enSug.text)) {
+                    suggestions.add(enSug.copy(isAutoCorrect = false))
+                }
+            }
         }
 
         // 5. Cloud Bangla prefix matches
@@ -321,7 +417,7 @@ object BilingualAutoCorrectEngine {
                         (rawInputToken.isNotBlank() && it.shortcut.startsWith(rawInputToken, ignoreCase = true)))
             }
             .sortedByDescending { it.frequency }
-            .take(3)
+            .take(maxResults)
             .forEach { entry ->
                 if (seen.add(entry.word)) {
                     suggestions.add(WordSuggestion(text = entry.word, isFromCloud = true))
@@ -339,30 +435,39 @@ object BilingualAutoCorrectEngine {
         if (primaryBangla.isNotEmpty()) {
             banglaCoreWords
                 .filter { it.startsWith(primaryBangla) && it != primaryBangla }
-                .take(3)
+                .take(maxResults)
                 .forEach { word ->
                     if (seen.add(word)) suggestions.add(WordSuggestion(text = word))
                 }
 
+            val bnMaxDist = suggestionLevel.maxEditDistance
             if (primaryBangla.length >= 2 && banglaCoreWords.none { it == primaryBangla }) {
-                val fuzzyBn = banglaCoreWords
-                    .filter { abs(it.length - primaryBangla.length) <= 2 }
+                val fuzzyMatches = banglaCoreWords
+                    .filter { abs(it.length - primaryBangla.length) <= bnMaxDist }
                     .map { it to damerauLevenshtein(primaryBangla, it) }
-                    .filter { it.second == 1 }
-                    .minByOrNull { it.second }
-                    ?.first
-                if (fuzzyBn != null && seen.add(fuzzyBn)) {
-                    suggestions.add(WordSuggestion(text = fuzzyBn, isAutoCorrect = autoCorrectEnabled && !isAvro))
+                    .filter { it.second in 1..bnMaxDist }
+                    .sortedBy { it.second }
+                    .take(if (suggestionLevel == SuggestionCorrectionLevel.HIGH) 2 else 1)
+
+                fuzzyMatches.forEach { (fuzzyBn, _) ->
+                    if (seen.add(fuzzyBn)) {
+                        suggestions.add(
+                            WordSuggestion(
+                                text = fuzzyBn,
+                                isAutoCorrect = effectiveAutoCorrect && !isAvro && !isAvroEnBn
+                            )
+                        )
+                    }
                 }
             }
         }
 
-        // 8. Allow one-tap raw English/Roman fallback while typing in Avro mode
-        if (isAvro && rawInputToken.length >= 2 && seen.add(rawInputToken) && suggestions.size < 4) {
+        // 8. Allow one-tap raw English/Roman fallback while typing in Avro / Avro ইং-বাং mode
+        if ((isAvro || isAvroEnBn) && rawInputToken.length >= 2 && seen.add(rawInputToken) && suggestions.size < maxResults) {
             suggestions.add(WordSuggestion(text = rawInputToken))
         }
 
-        return suggestions.take(4)
+        return suggestions.take(maxResults)
     }
 
     private fun matchCase(target: String, reference: String): String {

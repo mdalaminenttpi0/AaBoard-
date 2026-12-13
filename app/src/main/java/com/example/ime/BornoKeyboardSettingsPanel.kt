@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.BanglaMode
+import com.example.data.KeyFontSizePreset
 import com.example.data.KeyboardBackgroundConfig
 import com.example.data.KeyboardErgonomicsConfig
 import com.example.data.KeyboardHeightPreset
@@ -54,6 +55,7 @@ import com.example.data.KeyboardSettings
 import com.example.data.KeyboardThemePalette
 import com.example.data.OneHandedMode
 import com.example.data.PresetKeyboardThemes
+import com.example.data.SuggestionCorrectionLevel
 import com.example.data.WordLanguage
 import com.example.ui.theme.BanglaBodyFontFamily
 import kotlin.math.roundToInt
@@ -112,7 +114,7 @@ internal fun InKeyboardSettingsPanel(
             )
 
             Text(
-                text = "AaBoard সেটিংস",
+                text = "AA keyboard সেটিংস",
                 color = palette.keyTextColor,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
@@ -228,6 +230,14 @@ internal fun InKeyboardSettingsPanel(
                                     onClick = { onSelectBanglaMode(BanglaMode.AVRO) }
                                 )
                                 ModePillChip(
+                                    label = "অভ্র ইং-বাং",
+                                    selected = uiState.activeLanguage == WordLanguage.BN &&
+                                        uiState.banglaMode == BanglaMode.AVRO_EN_BN,
+                                    palette = palette,
+                                    tag = "ime_setting_mode_avro_en_bn",
+                                    onClick = { onSelectBanglaMode(BanglaMode.AVRO_EN_BN) }
+                                )
+                                ModePillChip(
                                     label = "বিজয়",
                                     selected = uiState.activeLanguage == WordLanguage.BN &&
                                         uiState.banglaMode == BanglaMode.BIJOY,
@@ -272,6 +282,35 @@ internal fun InKeyboardSettingsPanel(
                     }
 
                     item {
+                        SettingsSectionCard(palette = palette) {
+                            Text(
+                                text = "সাজেশন ও কারেকশন মাত্রা (Suggestion / Correction)",
+                                color = palette.keyTextColor.copy(alpha = 0.85f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = BanglaBodyFontFamily
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SuggestionCorrectionLevel.entries.forEach { level ->
+                                    ModePillChip(
+                                        label = "${level.bnLabel} (${level.label})",
+                                        selected = ergo.suggestionLevel == level,
+                                        palette = palette,
+                                        tag = "ime_setting_suggestion_${level.name.lowercase()}",
+                                        onClick = {
+                                            onUpdateErgonomics { it.copy(suggestionLevel = level) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item {
                         InKeyboardSwitchRow(
                             title = "ভাইব্রেশন (Haptic Keypress Feedback)",
                             checked = settings.hapticEnabled,
@@ -279,6 +318,18 @@ internal fun InKeyboardSettingsPanel(
                             tag = "ime_setting_haptic",
                             onCheckedChange = { checked ->
                                 onUpdateSettings { it.copy(hapticEnabled = checked) }
+                            }
+                        )
+                    }
+
+                    item {
+                        InKeyboardSwitchRow(
+                            title = "কী-ক্লিক সাউন্ড (Keypress Click Sound)",
+                            checked = ergo.keyClickSoundEnabled,
+                            palette = palette,
+                            tag = "ime_setting_key_sound",
+                            onCheckedChange = { checked ->
+                                onUpdateErgonomics { it.copy(keyClickSoundEnabled = checked) }
                             }
                         )
                     }
@@ -429,6 +480,46 @@ internal fun InKeyboardSettingsPanel(
                             tag = "ime_setting_space_glide",
                             onCheckedChange = { checked ->
                                 onUpdateErgonomics { it.copy(spacebarCursorGlideEnabled = checked) }
+                            }
+                        )
+                    }
+
+                    item {
+                        SettingsSectionCard(palette = palette) {
+                            Text(
+                                text = "অক্ষরের সাইজ (Key Label Size)",
+                                color = palette.keyTextColor.copy(alpha = 0.8f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = BanglaBodyFontFamily
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                KeyFontSizePreset.entries.forEach { preset ->
+                                    ModePillChip(
+                                        label = "${preset.bnLabel} (${preset.label})",
+                                        selected = ergo.keyFontSizePreset == preset,
+                                        palette = palette,
+                                        tag = "ime_setting_fontsize_${preset.name.lowercase()}",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onUpdateErgonomics { it.copy(keyFontSizePreset = preset) } }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        InKeyboardSwitchRow(
+                            title = "বিরামচিহ্নের পর অটো-স্পেস (Auto-Space , ! ? ।)",
+                            checked = ergo.autoSpaceAfterPunctuationEnabled,
+                            palette = palette,
+                            tag = "ime_setting_auto_space_punct",
+                            onCheckedChange = { checked ->
+                                onUpdateErgonomics { it.copy(autoSpaceAfterPunctuationEnabled = checked) }
                             }
                         )
                     }
