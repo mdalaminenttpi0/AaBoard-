@@ -31,4 +31,5 @@
     <string name="dictionary_empty">No personal words yet. Add custom Bangla/English words or shortcuts to sync across devices.</string>
     <string name="dictionary_add_word">Add Word</string>
     <string name="sign_out">Sign Out</string>
+    <string name="default_web_client_id">dummy_web_client_id</string>
 </resources>
