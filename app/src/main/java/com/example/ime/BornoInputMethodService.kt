@@ -1,5 +1,6 @@
 package com.example.ime
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -27,8 +28,11 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
 import com.example.data.BornoSyncRepository
 import com.example.data.KeyboardLocalCache
+import com.example.data.KeyboardSettings
 import com.example.data.PresetKeyboardThemes
 import com.example.data.WordLanguage
+import com.example.data.ensureAppCheckForService
+import com.example.engine.FirebaseGeminiTranslator
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
@@ -121,6 +125,7 @@ class BornoInputMethodService : InputMethodService(),
         super.onCreate()
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        ensureAppCheckForService(applicationContext)
 
         cache = KeyboardLocalCache.get(applicationContext)
         syncRepo = try {
@@ -129,12 +134,18 @@ class BornoInputMethodService : InputMethodService(),
             null
         }
 
+        val translator = FirebaseGeminiTranslator()
         controller = KeyboardController(
             cache = cache,
             targetProvider = { imeTextTarget },
             onSaveWordToCloud = { word, language ->
                 saveLearnedWord(word, language)
-            }
+            },
+            onSettingsSaved = { updated ->
+                saveSettingsToCloud(updated)
+            },
+            scope = serviceScope,
+            translator = translator
         )
 
         voiceManager = VoiceTypingManager(applicationContext) { recognized ->
@@ -167,7 +178,13 @@ class BornoInputMethodService : InputMethodService(),
                 val cachedBackground by cache.backgroundConfig.collectAsState()
                 val cachedErgonomics by cache.ergonomicsConfig.collectAsState()
                 val cachedClipboard by cache.clipboardHistory.collectAsState()
-                LaunchedEffect(cachedSettings, cachedBackground, cachedErgonomics, cachedClipboard) {
+                LaunchedEffect(
+                    cachedSettings,
+                    cachedCustomThemes,
+                    cachedBackground,
+                    cachedErgonomics,
+                    cachedClipboard
+                ) {
                     controller.syncFromCache()
                 }
                 val palette = PresetKeyboardThemes.resolvePalette(cachedSettings, cachedCustomThemes)
@@ -196,6 +213,17 @@ class BornoInputMethodService : InputMethodService(),
                     },
                     onHideKeyboardClick = {
                         requestHideSelf(0)
+                    },
+                    onOpenStudioThemesClick = {
+                        val intent = Intent(this@BornoInputMethodService, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            putExtra(EXTRA_OPEN_THEMES_TAB, true)
+                        }
+                        startActivity(intent)
+                    },
+                    onCopyTranslatedText = { translated ->
+                        clipboardManager?.setPrimaryClip(ClipData.newPlainText("AaBoard Translation", translated))
+                        cache.addClipboardText(translated)
                     }
                 )
             }
@@ -263,7 +291,16 @@ class BornoInputMethodService : InputMethodService(),
         }
     }
 
+    private fun saveSettingsToCloud(updated: KeyboardSettings) {
+        val uid = Firebase.auth.currentUser?.uid ?: return
+        val repo = syncRepo ?: return
+        serviceScope.launch {
+            repo.saveKeyboardSettings(uid, updated)
+        }
+    }
+
     companion object {
         const val EXTRA_REQUEST_MIC_PERMISSION = "extra_request_mic_permission"
+        const val EXTRA_OPEN_THEMES_TAB = "extra_open_themes_tab"
     }
 }

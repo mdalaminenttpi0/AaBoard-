@@ -2,6 +2,7 @@ package com.example.ime
 
 import com.example.data.BanglaMode
 import com.example.data.ClipboardItem
+import com.example.data.CustomTheme
 import com.example.data.DictionaryEntry
 import com.example.data.KeyboardBackgroundConfig
 import com.example.data.KeyboardErgonomicsConfig
@@ -14,15 +15,22 @@ import com.example.engine.AvroPhoneticEngine
 import com.example.engine.BijoyLayoutEngine
 import com.example.engine.BilingualAutoCorrectEngine
 import com.example.engine.EmojiSuggestionEngine
+import com.example.engine.FirebaseGeminiTranslator
+import com.example.engine.GeminiTranslator
 import com.example.engine.TextStyleEngine
+import com.example.engine.TranslateLanguage
+import com.example.engine.TranslateUiState
 import com.example.engine.WordSuggestion
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 enum class ShiftState { OFF, ONCE, CAPS }
-enum class KeyboardPanelMode { ALPHA, SYMBOLS, EMOJI, STYLES, HIDE_KEYS, CLIPBOARD }
+enum class KeyboardPanelMode { ALPHA, SYMBOLS, EMOJI, STYLES, HIDE_KEYS, CLIPBOARD, PHRASES, TRANSLATE }
 
 interface KeyboardTextTarget {
     fun setComposing(text: String)
@@ -46,21 +54,32 @@ data class KeyboardUiState(
     val wordSuggestions: List<WordSuggestion> = emptyList(),
     val emojiSuggestions: List<String> = emptyList(),
     val settings: KeyboardSettings = KeyboardSettings(),
+    val customThemes: List<CustomTheme> = emptyList(),
     val hideConfig: KeyboardHideConfig = KeyboardHideConfig(),
     val backgroundConfig: KeyboardBackgroundConfig = KeyboardBackgroundConfig(),
     val ergonomicsConfig: KeyboardErgonomicsConfig = KeyboardErgonomicsConfig(),
-    val clipboardItems: List<ClipboardItem> = emptyList()
+    val clipboardItems: List<ClipboardItem> = emptyList(),
+    val undoDeletedText: String? = null,
+    val translateSourceText: String = "",
+    val translateSourceLanguage: TranslateLanguage = TranslateLanguage.AUTO,
+    val translateTargetLanguage: TranslateLanguage = TranslateLanguage.BANGLA,
+    val translateUiState: TranslateUiState = TranslateUiState.Idle,
+    val translateCapturedCursorLength: Int = 0
 )
 
 /**
  * Shared stateful controller powering both BornoInputMethodService and the in-app Live Sandbox.
  * Handles English QWERTY, Bangla Avro Phonetic, Bangla Bijoy & Bijoy Classic layouts,
- * 100 Unicode & visual font styles, bilingual Auto-Correct, Hide-Key controls, and Voice Typing.
+ * 100 Unicode & visual font styles, bilingual Auto-Correct, full in-keyboard Settings, Hide-Key controls,
+ * live Gemini Translation, and Voice Typing.
  */
 class KeyboardController(
     private val cache: KeyboardLocalCache,
     private val targetProvider: () -> KeyboardTextTarget?,
-    private val onSaveWordToCloud: ((word: String, language: WordLanguage) -> Unit)? = null
+    private val onSaveWordToCloud: ((word: String, language: WordLanguage) -> Unit)? = null,
+    private val onSettingsSaved: ((KeyboardSettings) -> Unit)? = null,
+    private val scope: CoroutineScope? = null,
+    private val translator: GeminiTranslator? = null
 ) {
     private val _uiState = MutableStateFlow(
         KeyboardUiState(
@@ -68,6 +87,7 @@ class KeyboardController(
             banglaMode = cache.settings.value.safeBanglaMode(),
             activeTextStyleId = cache.activeTextStyleId.value,
             settings = cache.settings.value,
+            customThemes = cache.customThemes.value,
             hideConfig = cache.hideConfig.value,
             backgroundConfig = cache.backgroundConfig.value,
             ergonomicsConfig = cache.ergonomicsConfig.value,
@@ -79,6 +99,7 @@ class KeyboardController(
     private var previousWord: String? = null
     private var lastAutoCorrectedFrom: Pair<String, String>? = null
     private val classicTokens = mutableListOf<String>()
+    private var translateJob: Job? = null
 
     init {
         refreshSuggestions()
@@ -86,6 +107,7 @@ class KeyboardController(
 
     fun syncFromCache() {
         val settings = cache.settings.value
+        val customThemes = cache.customThemes.value
         val hideCfg = cache.hideConfig.value
         val bgCfg = cache.backgroundConfig.value
         val ergoCfg = cache.ergonomicsConfig.value
@@ -96,12 +118,78 @@ class KeyboardController(
                 banglaMode = settings.safeBanglaMode(),
                 activeTextStyleId = cache.activeTextStyleId.value,
                 settings = settings,
+                customThemes = customThemes,
                 hideConfig = hideCfg,
                 backgroundConfig = bgCfg,
                 ergonomicsConfig = ergoCfg,
                 clipboardItems = clips
             )
         }
+        refreshSuggestions()
+    }
+
+    fun updateSettings(transform: (KeyboardSettings) -> KeyboardSettings) {
+        val updated = transform(cache.settings.value)
+        cache.updateSettings(updated)
+        _uiState.update {
+            it.copy(
+                settings = updated,
+                banglaMode = updated.safeBanglaMode()
+            )
+        }
+        onSettingsSaved?.invoke(updated)
+        refreshSuggestions()
+    }
+
+    fun applyTheme(themeId: String, cornerRadiusDp: Int? = null) {
+        updateSettings { prev ->
+            prev.copy(
+                themeId = themeId,
+                keyCornerRadiusDp = (cornerRadiusDp?.toLong() ?: prev.keyCornerRadiusDp).coerceIn(2L, 22L)
+            )
+        }
+    }
+
+    fun updateBackgroundConfig(transform: (KeyboardBackgroundConfig) -> KeyboardBackgroundConfig) {
+        val updated = transform(cache.backgroundConfig.value)
+        cache.updateBackgroundConfig(updated)
+        _uiState.update { it.copy(backgroundConfig = cache.backgroundConfig.value) }
+    }
+
+    fun removeBackgroundImage() {
+        cache.clearBackgroundImage()
+        _uiState.update { it.copy(backgroundConfig = cache.backgroundConfig.value) }
+    }
+
+    fun setLanguage(language: WordLanguage) {
+        if (_uiState.value.activeLanguage == language) return
+        commitCurrentComposingIfAny()
+        classicTokens.clear()
+        cache.setActiveLanguage(language)
+        _uiState.update {
+            it.copy(
+                activeLanguage = language,
+                shiftState = ShiftState.OFF
+            )
+        }
+        refreshSuggestions()
+    }
+
+    fun resetAllSettings() {
+        cache.resetHideConfig()
+        val defaultErgo = KeyboardErgonomicsConfig()
+        cache.updateErgonomicsConfig(defaultErgo)
+        val resetSettings = KeyboardSettings(userId = cache.settings.value.userId)
+        cache.updateSettings(resetSettings)
+        _uiState.update {
+            it.copy(
+                settings = resetSettings,
+                banglaMode = resetSettings.safeBanglaMode(),
+                hideConfig = KeyboardHideConfig(),
+                ergonomicsConfig = defaultErgo
+            )
+        }
+        onSettingsSaved?.invoke(resetSettings)
         refreshSuggestions()
     }
 
@@ -121,6 +209,72 @@ class KeyboardController(
         lastAutoCorrectedFrom = null
         target.commitText(item.text)
         previousWord = item.text.trim().split(Regex("\\s+")).lastOrNull()
+        _uiState.update { it.copy(undoDeletedText = null) }
+        refreshSuggestions()
+    }
+
+    fun onQuickPhraseTap(phrase: String) {
+        val target = targetProvider() ?: return
+        commitCurrentComposingIfAny()
+        lastAutoCorrectedFrom = null
+        val tail = phrase.lastOrNull()
+        val needsSpace = tail != null && (tail.isLetterOrDigit() || tail in '\u0980'..'\u09FF')
+        val toCommit = if (needsSpace) "$phrase " else phrase
+        target.commitText(toCommit)
+        previousWord = phrase.trim().split(Regex("\\s+")).lastOrNull()
+        _uiState.update { it.copy(undoDeletedText = null) }
+        refreshSuggestions()
+    }
+
+    fun onDeleteWordSwipe() {
+        val target = targetProvider() ?: return
+        val state = _uiState.value
+        lastAutoCorrectedFrom = null
+
+        if (state.composingRaw.isNotEmpty()) {
+            val deleted = state.composingDisplay.ifEmpty { state.composingRaw }
+            classicTokens.clear()
+            target.setComposing("")
+            target.finishComposing()
+            _uiState.update {
+                it.copy(
+                    composingRaw = "",
+                    composingDisplay = "",
+                    undoDeletedText = deleted
+                )
+            }
+            refreshSuggestions()
+            return
+        }
+
+        val before = target.getTextBeforeCursor(48)
+        if (before.isEmpty()) return
+
+        var idx = before.length
+        while (idx > 0 && before[idx - 1] == ' ') {
+            idx--
+        }
+        if (idx > 0 && before[idx - 1] == '\n') {
+            idx--
+        } else {
+            while (idx > 0 && !before[idx - 1].isWhitespace()) {
+                idx--
+            }
+        }
+        val deleteCount = before.length - idx
+        if (deleteCount > 0) {
+            val deletedSlice = before.substring(idx)
+            target.deleteBeforeCursor(deleteCount)
+            _uiState.update { it.copy(undoDeletedText = deletedSlice) }
+            refreshSuggestions()
+        }
+    }
+
+    fun onUndoSwipeDelete() {
+        val target = targetProvider() ?: return
+        val deleted = _uiState.value.undoDeletedText ?: return
+        target.commitText(deleted)
+        _uiState.update { it.copy(undoDeletedText = null) }
         refreshSuggestions()
     }
 
@@ -150,7 +304,8 @@ class KeyboardController(
     fun updateHideConfig(transform: (KeyboardHideConfig) -> KeyboardHideConfig) {
         val updatedHide = transform(cache.hideConfig.value)
         cache.updateHideConfig(updatedHide)
-        val updatedSettings = if (cache.settings.value.emojiSuggestionsEnabled != !updatedHide.hideQuickEmojiBar) {
+        val emojiEnabledChanged = cache.settings.value.emojiSuggestionsEnabled != !updatedHide.hideQuickEmojiBar
+        val updatedSettings = if (emojiEnabledChanged) {
             cache.settings.value.copy(emojiSuggestionsEnabled = !updatedHide.hideQuickEmojiBar).also {
                 cache.updateSettings(it)
             }
@@ -162,6 +317,9 @@ class KeyboardController(
                 hideConfig = updatedHide,
                 settings = updatedSettings
             )
+        }
+        if (emojiEnabledChanged) {
+            onSettingsSaved?.invoke(updatedSettings)
         }
         refreshSuggestions()
     }
@@ -176,6 +334,7 @@ class KeyboardController(
                 settings = updatedSettings
             )
         }
+        onSettingsSaved?.invoke(updatedSettings)
         refreshSuggestions()
     }
 
@@ -226,7 +385,7 @@ class KeyboardController(
         selectBanglaMode(nextMode)
     }
 
-    fun selectBanglaMode(mode: BanglaMode) {
+    fun selectBanglaMode(mode: BanglaMode, stayInPanel: Boolean = false) {
         commitCurrentComposingIfAny()
         classicTokens.clear()
         val updatedSettings = cache.settings.value.copy(banglaMode = mode.name)
@@ -238,9 +397,10 @@ class KeyboardController(
                 settings = updatedSettings,
                 activeLanguage = WordLanguage.BN,
                 shiftState = ShiftState.OFF,
-                panelMode = KeyboardPanelMode.ALPHA
+                panelMode = if (stayInPanel) it.panelMode else KeyboardPanelMode.ALPHA
             )
         }
+        onSettingsSaved?.invoke(updatedSettings)
         refreshSuggestions()
     }
 
@@ -259,10 +419,206 @@ class KeyboardController(
         _uiState.update { it.copy(panelMode = mode) }
     }
 
+    fun toggleTranslatePanel() {
+        val state = _uiState.value
+        if (state.panelMode == KeyboardPanelMode.TRANSLATE) {
+            setPanelMode(KeyboardPanelMode.ALPHA)
+            return
+        }
+        val defaultTarget = FirebaseGeminiTranslator.defaultTargetForKeyboardLanguage(state.activeLanguage)
+        commitCurrentComposingIfAny()
+        val rawBefore = targetProvider()?.getTextBeforeCursor(400).orEmpty()
+        val capturedSlice = rawBefore.trimStart()
+        val shouldUseCaptured = capturedSlice.isNotBlank()
+        _uiState.update {
+            it.copy(
+                panelMode = KeyboardPanelMode.TRANSLATE,
+                translateTargetLanguage = if (it.translateSourceText.isBlank()) defaultTarget else it.translateTargetLanguage,
+                translateSourceText = if (shouldUseCaptured) capturedSlice else it.translateSourceText,
+                translateCapturedCursorLength = if (shouldUseCaptured) rawBefore.length else 0,
+                translateUiState = if (shouldUseCaptured || it.translateSourceText.isNotBlank()) it.translateUiState else TranslateUiState.Idle
+            )
+        }
+        val currentSource = _uiState.value.translateSourceText
+        if (currentSource.isNotBlank()) {
+            runTranslation()
+        }
+    }
+
+    fun grabEditorTextForTranslate() {
+        commitCurrentComposingIfAny()
+        val rawBefore = targetProvider()?.getTextBeforeCursor(400).orEmpty()
+        val capturedSlice = rawBefore.trimStart()
+        if (capturedSlice.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    translateSourceText = "",
+                    translateCapturedCursorLength = 0,
+                    translateUiState = TranslateUiState.Error("এডিটরে কোনো লেখা পাওয়া যায়নি। আগে কিছু লিখুন অথবা পেস্ট/ভয়েস ব্যবহার করুন।")
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                translateSourceText = capturedSlice,
+                translateCapturedCursorLength = rawBefore.length
+            )
+        }
+        runTranslation()
+    }
+
+    fun useTextForTranslate(text: String) {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                translateSourceText = cleaned,
+                translateCapturedCursorLength = 0
+            )
+        }
+        runTranslation()
+    }
+
+    fun clearTranslate() {
+        translateJob?.cancel()
+        _uiState.update {
+            it.copy(
+                translateSourceText = "",
+                translateCapturedCursorLength = 0,
+                translateUiState = TranslateUiState.Idle
+            )
+        }
+    }
+
+    fun setTranslateSourceLanguage(lang: TranslateLanguage) {
+        val current = _uiState.value
+        val nextTarget = if (lang != TranslateLanguage.AUTO && lang == current.translateTargetLanguage) {
+            if (lang == TranslateLanguage.BANGLA) TranslateLanguage.ENGLISH else TranslateLanguage.BANGLA
+        } else {
+            current.translateTargetLanguage
+        }
+        _uiState.update {
+            it.copy(
+                translateSourceLanguage = lang,
+                translateTargetLanguage = nextTarget
+            )
+        }
+        if (_uiState.value.translateSourceText.isNotBlank()) {
+            runTranslation()
+        }
+    }
+
+    fun setTranslateTargetLanguage(lang: TranslateLanguage) {
+        if (lang == TranslateLanguage.AUTO) return
+        val current = _uiState.value
+        val nextSource = if (lang == current.translateSourceLanguage) {
+            TranslateLanguage.AUTO
+        } else {
+            current.translateSourceLanguage
+        }
+        _uiState.update {
+            it.copy(
+                translateSourceLanguage = nextSource,
+                translateTargetLanguage = lang
+            )
+        }
+        if (_uiState.value.translateSourceText.isNotBlank()) {
+            runTranslation()
+        }
+    }
+
+    fun swapTranslateLanguages() {
+        val current = _uiState.value
+        val (newSource, newTarget) = if (current.translateSourceLanguage == TranslateLanguage.AUTO) {
+            if (current.translateTargetLanguage == TranslateLanguage.BANGLA) {
+                TranslateLanguage.BANGLA to TranslateLanguage.ENGLISH
+            } else {
+                current.translateTargetLanguage to TranslateLanguage.BANGLA
+            }
+        } else {
+            current.translateTargetLanguage to current.translateSourceLanguage
+        }
+        val currentOutput = when (val ui = current.translateUiState) {
+            is TranslateUiState.Success -> ui.text
+            else -> null
+        }
+        _uiState.update {
+            it.copy(
+                translateSourceLanguage = newSource,
+                translateTargetLanguage = newTarget,
+                translateSourceText = currentOutput ?: it.translateSourceText,
+                translateCapturedCursorLength = if (currentOutput != null) 0 else it.translateCapturedCursorLength
+            )
+        }
+        if (_uiState.value.translateSourceText.isNotBlank()) {
+            runTranslation()
+        }
+    }
+
+    fun runTranslation() {
+        val activeTranslator = translator
+        val activeScope = scope
+        val state = _uiState.value
+        if (state.translateSourceText.isBlank()) {
+            _uiState.update { it.copy(translateUiState = TranslateUiState.Idle) }
+            return
+        }
+        if (activeTranslator == null || activeScope == null) {
+            _uiState.update {
+                it.copy(
+                    translateUiState = TranslateUiState.Error("Translation service unavailable in this context.")
+                )
+            }
+            return
+        }
+        translateJob?.cancel()
+        translateJob = activeScope.launch {
+            activeTranslator.translateStream(
+                sourceText = state.translateSourceText,
+                sourceLanguage = state.translateSourceLanguage,
+                targetLanguage = state.translateTargetLanguage
+            ).collect { resultState ->
+                _uiState.update { it.copy(translateUiState = resultState) }
+            }
+        }
+    }
+
+    fun applyTranslationToTarget(replaceCaptured: Boolean): Boolean {
+        val target = targetProvider() ?: return false
+        val state = _uiState.value
+        val translated = when (val tState = state.translateUiState) {
+            is TranslateUiState.Success -> tState.text.trim()
+            is TranslateUiState.Streaming -> tState.text.trim()
+            else -> ""
+        }
+        if (translated.isEmpty()) return false
+
+        commitCurrentComposingIfAny()
+        lastAutoCorrectedFrom = null
+        if (replaceCaptured && state.translateCapturedCursorLength > 0) {
+            target.deleteBeforeCursor(state.translateCapturedCursorLength)
+        }
+        val toCommit = if (replaceCaptured) translated else "$translated "
+        target.commitText(toCommit)
+        previousWord = translated.split(Regex("\\s+")).lastOrNull()
+        _uiState.update {
+            it.copy(
+                translateCapturedCursorLength = 0,
+                panelMode = KeyboardPanelMode.ALPHA
+            )
+        }
+        refreshSuggestions()
+        return true
+    }
+
     fun onKeyChar(ch: Char) {
         val target = targetProvider() ?: return
         val state = _uiState.value
         lastAutoCorrectedFrom = null
+        if (state.undoDeletedText != null) {
+            _uiState.update { it.copy(undoDeletedText = null) }
+        }
 
         when (state.activeLanguage) {
             WordLanguage.EN -> {
@@ -330,6 +686,9 @@ class KeyboardController(
         val target = targetProvider() ?: return
         val state = _uiState.value
         lastAutoCorrectedFrom = null
+        if (state.undoDeletedText != null) {
+            _uiState.update { it.copy(undoDeletedText = null) }
+        }
 
         if (state.banglaMode == BanglaMode.BIJOY_CLASSIC) {
             if (glyph == "।" || (glyph.length == 1 && glyph[0] in '০'..'৯')) {
@@ -423,6 +782,7 @@ class KeyboardController(
             }
         }
         commitWithPossibleAutoCorrect(target, trailingChar = " ")
+        maybeAutoCapitalizeAfterSentence(target)
     }
 
     fun onEnter() {
@@ -430,7 +790,21 @@ class KeyboardController(
         commitCurrentComposingIfAny()
         target.performEnterAction()
         previousWord = null
+        if (_uiState.value.activeLanguage == WordLanguage.EN && _uiState.value.shiftState == ShiftState.OFF) {
+            _uiState.update { it.copy(shiftState = ShiftState.ONCE) }
+        }
         refreshSuggestions()
+    }
+
+    private fun maybeAutoCapitalizeAfterSentence(target: KeyboardTextTarget) {
+        val state = _uiState.value
+        if (state.activeLanguage != WordLanguage.EN || state.shiftState != ShiftState.OFF) return
+        val before = target.getTextBeforeCursor(4)
+        val trimmedEnd = before.trimEnd()
+        val lastPunct = trimmedEnd.lastOrNull()
+        if (before.endsWith(" ") && (lastPunct == '.' || lastPunct == '!' || lastPunct == '?')) {
+            _uiState.update { it.copy(shiftState = ShiftState.ONCE) }
+        }
     }
 
     fun onBackspace() {
@@ -529,22 +903,26 @@ class KeyboardController(
     }
 
     fun onVoiceResult(recognizedText: String) {
-        val target = targetProvider() ?: return
         val state = _uiState.value
-        commitCurrentComposingIfAny()
         val trimmed = recognizedText.trim()
-        if (trimmed.isNotEmpty()) {
-            val styled = TextStyleEngine.applyStyle(trimmed, state.activeTextStyleId)
-            target.commitText("$styled ")
-            previousWord = trimmed.split(" ").lastOrNull()
+        if (trimmed.isEmpty()) return
+        if (state.panelMode == KeyboardPanelMode.TRANSLATE) {
+            useTextForTranslate(trimmed)
+            return
         }
+        val target = targetProvider() ?: return
+        commitCurrentComposingIfAny()
+        val styled = TextStyleEngine.applyStyle(trimmed, state.activeTextStyleId)
+        target.commitText("$styled ")
+        previousWord = trimmed.split(" ").lastOrNull()
         refreshSuggestions()
     }
 
     fun resetSession() {
         lastAutoCorrectedFrom = null
         classicTokens.clear()
-        _uiState.update { it.copy(composingRaw = "", composingDisplay = "") }
+        translateJob?.cancel()
+        _uiState.update { it.copy(composingRaw = "", composingDisplay = "", undoDeletedText = null) }
         refreshSuggestions()
     }
 

@@ -81,6 +81,8 @@ fun BornoStudioShell(
     currentUser: FirebaseUser?,
     autoPromptMicPermission: Boolean,
     onMicPromptHandled: () -> Unit,
+    autoOpenThemesTab: Boolean = false,
+    onOpenThemesHandled: () -> Unit = {},
     onSignedOut: () -> Unit
 ) {
     val currentUserId = currentUser?.uid
@@ -107,6 +109,13 @@ fun BornoStudioShell(
 
     var currentTab by rememberSaveable { mutableStateOf(StudioTab.SANDBOX) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(autoOpenThemesTab) {
+        if (autoOpenThemesTab) {
+            currentTab = StudioTab.THEMES
+            onOpenThemesHandled()
+        }
+    }
 
     val statusMessage by viewModel.statusMessage.collectAsState()
     LaunchedEffect(statusMessage) {
@@ -219,6 +228,7 @@ fun BornoStudioShell(
                             activeTextStyleId = activeTextStyleId,
                             autoPromptMicPermission = autoPromptMicPermission,
                             onMicPromptHandled = onMicPromptHandled,
+                            onNavigateToThemes = { currentTab = StudioTab.THEMES },
                             onSaveWordClick = { word, lang ->
                                 viewModel.saveDictionaryEntry(
                                     entryId = null,

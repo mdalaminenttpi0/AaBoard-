@@ -9,6 +9,7 @@ import com.example.data.KeyboardHideConfig
 import com.example.data.KeyboardSettings
 import com.example.data.KeyboardThemePalette
 import com.example.data.OneHandedMode
+import com.example.data.PresetKeyboardThemes
 import com.example.data.WordLanguage
 import com.example.engine.AvroPhoneticEngine
 import com.example.engine.BijoyLayoutEngine
@@ -145,6 +146,7 @@ class BilingualEngineTest {
 
         val hideDefaults = KeyboardHideConfig()
         assertTrue(hideDefaults.hideQuickEmojiBar)
+        assertTrue(hideDefaults.hideBanglaVowelsKey)
         assertFalse(hideDefaults.hideSuggestionBar)
         assertFalse(hideDefaults.hideBanglaModeKey)
         assertFalse(hideDefaults.hideStylesKey)
@@ -231,5 +233,27 @@ class BilingualEngineTest {
         val clip = ClipboardItem(id = "c1", text = "ধন্যবাদ", isPinned = true)
         assertEquals("ধন্যবাদ", clip.text)
         assertTrue(clip.isPinned)
+    }
+
+    @Test
+    fun upgradedConjunctsPhrasesAndThemes_areAvailable() {
+        assertTrue(NumberHiddenKeys.banglaCommonConjuncts.containsAll(listOf("ক্ষ", "জ্ঞ", "ত্র", "শ্র", "ৎ", "ঃ", "ঁ")))
+        assertEquals(4, NumberHiddenKeys.quickPhraseCategories.size)
+        assertTrue(NumberHiddenKeys.quickPhraseCategories.all { it.phrases.isNotEmpty() })
+
+        assertEquals(8, PresetKeyboardThemes.presets.size)
+        assertTrue(PresetKeyboardThemes.presets.any { it.id == "cox_ocean" })
+        assertTrue(PresetKeyboardThemes.presets.any { it.id == "dhaka_cyber" })
+        assertTrue(PresetKeyboardThemes.presets.any { it.id == "sonargaon_gold" })
+
+        val nextBn = BilingualAutoCorrectEngine.suggestBangla(
+            rawInputToken = "",
+            transliteratedToken = "",
+            previousWord = "বাংলায়",
+            cloudEntries = emptyList(),
+            isAvro = true,
+            autoCorrectEnabled = true
+        )
+        assertTrue(nextBn.any { it.text == "লিখছি" })
     }
 }

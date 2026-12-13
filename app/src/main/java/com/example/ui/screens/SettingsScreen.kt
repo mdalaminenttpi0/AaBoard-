@@ -312,6 +312,13 @@ fun SettingsScreen(
                         onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideQuickEmojiBar = v) } }
                     )
                     SettingToggleRow(
+                        title = "Hide Bangla Vowels (অআ) Key",
+                        subtitle = "Hide the অআ vowel strip toggle from the Bangla toolbar",
+                        checked = hideConfig.hideBanglaVowelsKey,
+                        tag = "toggle_hide_bangla_vowels",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideBanglaVowelsKey = v) } }
+                    )
+                    SettingToggleRow(
                         title = "Hide Suggestion Toolbar",
                         subtitle = "Hide top suggestion & mode bar for compact layout",
                         checked = hideConfig.hideSuggestionBar,

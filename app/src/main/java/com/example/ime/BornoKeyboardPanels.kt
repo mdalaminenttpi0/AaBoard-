@@ -170,8 +170,15 @@ internal fun BanglaVowelsQuickStrip(
     palette: KeyboardThemePalette,
     corner: Dp,
     tactile3dEnabled: Boolean,
+    showConjuncts: Boolean = false,
+    onToggleConjuncts: (() -> Unit)? = null,
     onVowelClick: (String) -> Unit
 ) {
+    val glyphs = if (showConjuncts) {
+        NumberHiddenKeys.banglaCommonConjuncts
+    } else {
+        NumberHiddenKeys.banglaIndependentVowels
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -181,20 +188,167 @@ internal fun BanglaVowelsQuickStrip(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NumberHiddenKeys.banglaIndependentVowels.forEach { vowel ->
+        if (onToggleConjuncts != null) {
+            val toggleBg = if (showConjuncts) palette.primaryColor else palette.specialKeyBgColor
+            val topRim = if (palette.isLight && !showConjuncts) Color.White.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.22f)
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .tactile3dKeyBase(
+                        faceColor = toggleBg,
+                        isLight = palette.isLight && !showConjuncts,
+                        corner = corner,
+                        pressed = false,
+                        enabled3d = tactile3dEnabled
+                    )
+                    .clip(RoundedCornerShape(corner))
+                    .background(
+                        keycapFaceBrush(
+                            baseColor = toggleBg,
+                            isLight = palette.isLight && !showConjuncts,
+                            pressed = false,
+                            primaryColor = palette.primaryColor,
+                            enabled3d = tactile3dEnabled
+                        )
+                    )
+                    .border(1.dp, topRim, RoundedCornerShape(corner))
+                    .clickable { onToggleConjuncts() }
+                    .padding(horizontal = 8.dp)
+                    .testTag("bangla_strip_mode_toggle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (showConjuncts) "অ-ঔ" else "যুক্ত",
+                    color = if (showConjuncts) Color.White else palette.accentColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = BanglaBodyFontFamily,
+                    maxLines = 1
+                )
+            }
+        }
+        glyphs.forEach { glyph ->
             KeyButton(
-                label = vowel,
+                label = glyph,
                 palette = palette,
                 corner = corner,
                 keyHeight = 34.dp,
-                fontSizeSp = 15,
+                fontSizeSp = if (glyph.length > 1) 14 else 15,
                 overrideFont = BanglaBodyFontFamily,
                 tactile3dEnabled = tactile3dEnabled,
                 modifier = Modifier
-                    .width(34.dp)
-                    .testTag("vowel_key_$vowel"),
-                onClick = { onVowelClick(vowel) }
+                    .width(if (glyph.length > 1) 40.dp else 34.dp)
+                    .testTag("vowel_key_$glyph"),
+                onClick = { onVowelClick(glyph) }
             )
+        }
+    }
+}
+
+@Composable
+internal fun QuickPhrasesDrawerPanel(
+    palette: KeyboardThemePalette,
+    tactile3dEnabled: Boolean = true,
+    onPhraseSelected: (String) -> Unit,
+    onBackToAlpha: () -> Unit
+) {
+    var selectedCategoryId by remember {
+        mutableStateOf(NumberHiddenKeys.quickPhraseCategories.first().id)
+    }
+    val activeCategory = NumberHiddenKeys.quickPhraseCategories.firstOrNull {
+        it.id == selectedCategoryId
+    } ?: NumberHiddenKeys.quickPhraseCategories.first()
+    val chipRim = if (palette.isLight) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.16f)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SpecialTextKey(
+                label = "ABC",
+                palette = palette,
+                corner = 8.dp,
+                keyHeight = 38.dp,
+                tactile3dEnabled = tactile3dEnabled,
+                modifier = Modifier.width(52.dp),
+                onClick = onBackToAlpha
+            )
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                NumberHiddenKeys.quickPhraseCategories.forEach { cat ->
+                    val selected = cat.id == activeCategory.id
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) palette.primaryColor else palette.specialKeyBgColor)
+                            .then(
+                                if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
+                            )
+                            .clickable { selectedCategoryId = cat.id }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .testTag("phrase_cat_${cat.id}")
+                    ) {
+                        Text(
+                            text = cat.label,
+                            color = if (selected) Color.White else palette.keyTextColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = BanglaBodyFontFamily
+                        )
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(172.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            items(activeCategory.phrases) { phrase ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            keycapFaceBrush(
+                                baseColor = palette.keyBgColor,
+                                isLight = palette.isLight,
+                                pressed = false,
+                                primaryColor = palette.primaryColor,
+                                enabled3d = tactile3dEnabled
+                            )
+                        )
+                        .border(
+                            1.dp,
+                            if (tactile3dEnabled) chipRim else palette.primaryColor.copy(alpha = 0.16f),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onPhraseSelected(phrase) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("quick_phrase_item")
+                ) {
+                    Text(
+                        text = phrase,
+                        color = palette.keyTextColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = BanglaBodyFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
@@ -806,16 +960,24 @@ internal fun RepeatBackspaceKey(
     keyHeight: Dp = 46.dp,
     tactile3dEnabled: Boolean = true,
     modifier: Modifier = Modifier,
+    onSwipeDeleteWord: (() -> Unit)? = null,
     onBackspace: () -> Unit
 ) {
     var isHeld by remember { mutableStateOf(false) }
+    var swipedWordInGesture by remember { mutableStateOf(false) }
+    var didRepeat by remember { mutableStateOf(false) }
     val latestBackspace by rememberUpdatedState(onBackspace)
+    val latestSwipeDelete by rememberUpdatedState(onSwipeDeleteWord)
+    val haptic = LocalHapticFeedback.current
+    val swipeThresholdPx = with(LocalDensity.current) { 30.dp.toPx() }
 
     LaunchedEffect(isHeld) {
         if (isHeld) {
+            didRepeat = false
             delay(360L)
             var count = 0
-            while (isHeld) {
+            while (isHeld && !swipedWordInGesture) {
+                didRepeat = true
                 latestBackspace()
                 count++
                 delay(if (count > 10) 38L else 62L)
@@ -846,12 +1008,33 @@ internal fun RepeatBackspaceKey(
                 )
             )
             .border(1.dp, topRim, RoundedCornerShape(corner))
-            .pointerInput(Unit) {
+            .pointerInput(swipeThresholdPx) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     isHeld = true
-                    latestBackspace()
-                    waitForUpOrCancellation()
+                    swipedWordInGesture = false
+                    didRepeat = false
+                    var dragX = 0f
+                    var lastX = down.position.x
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            break
+                        }
+                        val dx = change.position.x - lastX
+                        lastX = change.position.x
+                        dragX += dx
+                        if (!swipedWordInGesture && latestSwipeDelete != null && dragX <= -swipeThresholdPx) {
+                            swipedWordInGesture = true
+                            change.consume()
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            latestSwipeDelete?.invoke()
+                        }
+                    }
+                    if (!swipedWordInGesture && !didRepeat) {
+                        latestBackspace()
+                    }
                     isHeld = false
                 }
             }
@@ -860,7 +1043,7 @@ internal fun RepeatBackspaceKey(
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Filled.Backspace,
-            contentDescription = "Backspace",
+            contentDescription = "Backspace (swipe left to delete word)",
             tint = palette.keyTextColor,
             modifier = Modifier.size(20.dp)
         )
@@ -877,6 +1060,7 @@ internal fun SpecialIconKey(
     modifier: Modifier = Modifier,
     keyHeight: Dp = 46.dp,
     tactile3dEnabled: Boolean = true,
+    isCapsLock: Boolean = false,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -919,6 +1103,16 @@ internal fun SpecialIconKey(
             tint = fg,
             modifier = Modifier.size(20.dp)
         )
+        if (isCapsLock) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 5.dp, end = 6.dp)
+                    .size(5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.accentColor)
+            )
+        }
     }
 }
 

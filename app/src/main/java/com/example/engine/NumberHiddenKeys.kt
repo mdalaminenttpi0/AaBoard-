@@ -127,4 +127,79 @@ object NumberHiddenKeys {
             else -> qwertyHiddenOptions(lower, useBanglaDigit = true)
         }
     }
+
+    val banglaCommonConjuncts: List<String> = listOf(
+        "ক্ষ", "জ্ঞ", "ত্র", "শ্র", "ঙ্গ", "ঞ্চ", "ঞ্জ", "ন্ত", "ন্দ",
+        "ম্প", "স্ত", "স্ব", "ক্ত", "ত্ত", "দ্দ", "দ্ধ", "ন্ন", "ন্ম",
+        "হ্ম", "্র", "্য", "র্", "ৎ", "ঃ", "ঁ"
+    )
+
+    data class QuickPhraseCategory(
+        val id: String,
+        val label: String,
+        val phrases: List<String>
+    )
+
+    val quickPhraseCategories: List<QuickPhraseCategory> = listOf(
+        QuickPhraseCategory(
+            id = "bn_greetings",
+            label = "বাংলা শুভেচ্ছা",
+            phrases = listOf(
+                "আসসালামু আলাইকুম",
+                "ওয়ালাইকুম আসসালাম",
+                "কেমন আছেন?",
+                "আলহামদুলিল্লাহ, ভালো আছি",
+                "ধন্যবাদ ভাই",
+                "অনেক অনেক ধন্যবাদ ❤️",
+                "শুভ সকাল ☀️",
+                "শুভ রাত্রি 🌙",
+                "শুভ জন্মদিন 🎉",
+                "ঈদ মোবারক ✨",
+                "ইনশাআল্লাহ",
+                "ভালো থাকবেন"
+            )
+        ),
+        QuickPhraseCategory(
+            id = "bn_daily",
+            label = "প্রতিদিন",
+            phrases = listOf(
+                "একটু পরে কল করছি",
+                "এখন ব্যস্ত আছি, পরে কথা বলব",
+                "পথে আছি, একটু পর পৌঁছাচ্ছি",
+                "ঠিক আছে 👍",
+                "কোনো সমস্যা নেই",
+                "দয়া করে একটু দেখবেন",
+                "আপনার সাথে কথা বলে ভালো লাগলো",
+                "কাজ শেষ হলে জানাবেন"
+            )
+        ),
+        QuickPhraseCategory(
+            id = "en_quick",
+            label = "English",
+            phrases = listOf(
+                "Thank you so much!",
+                "On my way!",
+                "I'll call you back shortly.",
+                "Sounds good to me 👍",
+                "Happy Birthday! 🎉",
+                "Have a wonderful day!",
+                "Let me check and get back to you.",
+                "Please let me know."
+            )
+        ),
+        QuickPhraseCategory(
+            id = "kaomoji",
+            label = "Kaomoji",
+            phrases = listOf(
+                "(◕‿◕)",
+                "¯\\_(ツ)_/¯",
+                "(づ｡◕‿‿◕｡)づ",
+                "(❤️ ω ❤️)",
+                "(☞ﾟヮﾟ)☞",
+                "(ง •̀_•́)ง",
+                "(╯°□°)╯︵ ┻━┻",
+                "✨( ˘ ³˘)♥✨"
+            )
+        )
+    )
 }

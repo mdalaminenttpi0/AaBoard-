@@ -12,6 +12,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.data.configureAppCheck
 import com.example.ime.BornoInputMethodService
 import com.example.ui.BornoStudioShell
 import com.example.ui.theme.MyApplicationTheme
@@ -22,12 +23,18 @@ import com.google.firebase.auth.auth
 class MainActivity : ComponentActivity() {
 
     private var requestMicFromIme by mutableStateOf(false)
+    private var openThemesFromIme by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         requestMicFromIme = intent?.getBooleanExtra(
             BornoInputMethodService.EXTRA_REQUEST_MIC_PERMISSION,
+            false
+        ) == true
+        openThemesFromIme = intent?.getBooleanExtra(
+            BornoInputMethodService.EXTRA_OPEN_THEMES_TAB,
             false
         ) == true
 
@@ -35,7 +42,9 @@ class MainActivity : ComponentActivity() {
             MyApplicationTheme {
                 AppContent(
                     autoPromptMicPermission = requestMicFromIme,
-                    onMicPromptHandled = { requestMicFromIme = false }
+                    onMicPromptHandled = { requestMicFromIme = false },
+                    autoOpenThemesTab = openThemesFromIme,
+                    onOpenThemesHandled = { openThemesFromIme = false }
                 )
             }
         }
@@ -46,13 +55,18 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(BornoInputMethodService.EXTRA_REQUEST_MIC_PERMISSION, false)) {
             requestMicFromIme = true
         }
+        if (intent.getBooleanExtra(BornoInputMethodService.EXTRA_OPEN_THEMES_TAB, false)) {
+            openThemesFromIme = true
+        }
     }
 }
 
 @Composable
 fun AppContent(
     autoPromptMicPermission: Boolean,
-    onMicPromptHandled: () -> Unit
+    onMicPromptHandled: () -> Unit,
+    autoOpenThemesTab: Boolean,
+    onOpenThemesHandled: () -> Unit
 ) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
@@ -70,6 +84,8 @@ fun AppContent(
             currentUser = user,
             autoPromptMicPermission = autoPromptMicPermission,
             onMicPromptHandled = onMicPromptHandled,
+            autoOpenThemesTab = autoOpenThemesTab,
+            onOpenThemesHandled = onOpenThemesHandled,
             onSignedOut = { currentUser = null }
         )
     }

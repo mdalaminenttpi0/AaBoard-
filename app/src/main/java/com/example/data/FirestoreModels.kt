@@ -63,6 +63,8 @@ data class KeyboardSettings(
 
 data class KeyboardHideConfig(
     val hideQuickEmojiBar: Boolean = true,
+    val hideBanglaVowelsKey: Boolean = true,
+    val hideTranslateKey: Boolean = false,
     val hideSuggestionBar: Boolean = false,
     val hideBanglaModeKey: Boolean = false,
     val hideStylesKey: Boolean = false,
@@ -223,6 +225,42 @@ object PresetKeyboardThemes {
             accentHex = "#FB7185",
             cornerRadiusDp = 16,
             isLight = true
+        ),
+        KeyboardThemePalette(
+            id = "cox_ocean",
+            name = "Cox's Wave",
+            surfaceHex = "#071E26",
+            keyBgHex = "#0F313D",
+            specialKeyBgHex = "#184656",
+            keyTextHex = "#ECFEFF",
+            primaryHex = "#06B6D4",
+            accentHex = "#2DD4BF",
+            cornerRadiusDp = 12,
+            isLight = false
+        ),
+        KeyboardThemePalette(
+            id = "dhaka_cyber",
+            name = "Dhaka Neon",
+            surfaceHex = "#120D1E",
+            keyBgHex = "#1E1730",
+            specialKeyBgHex = "#2B2044",
+            keyTextHex = "#F5F3FF",
+            primaryHex = "#A855F7",
+            accentHex = "#EC4899",
+            cornerRadiusDp = 10,
+            isLight = false
+        ),
+        KeyboardThemePalette(
+            id = "sonargaon_gold",
+            name = "Royal Gold",
+            surfaceHex = "#181512",
+            keyBgHex = "#26211B",
+            specialKeyBgHex = "#352E24",
+            keyTextHex = "#FEF3C7",
+            primaryHex = "#D97706",
+            accentHex = "#FBBF24",
+            cornerRadiusDp = 10,
+            isLight = false
         )
     )
 

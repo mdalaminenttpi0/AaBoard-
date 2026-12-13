@@ -56,12 +56,15 @@ class KeyboardLocalCache private constructor(context: Context) {
         seedStarterLocalDictionaryIfEmpty()
         seedStarterClipboardIfEmpty()
         migrateQuickEmojiHiddenDefault()
+        migrateBanglaVowelsHiddenDefault()
     }
 
     fun updateHideConfig(config: KeyboardHideConfig) {
         _hideConfig.value = config
         prefs.edit()
             .putBoolean(KEY_HIDE_QUICK_EMOJI, config.hideQuickEmojiBar)
+            .putBoolean(KEY_HIDE_BANGLA_VOWELS, config.hideBanglaVowelsKey)
+            .putBoolean(KEY_HIDE_TRANSLATE, config.hideTranslateKey)
             .putBoolean(KEY_HIDE_SUGGESTIONS, config.hideSuggestionBar)
             .putBoolean(KEY_HIDE_BANGLA_MODE, config.hideBanglaModeKey)
             .putBoolean(KEY_HIDE_STYLES, config.hideStylesKey)
@@ -159,6 +162,12 @@ class KeyboardLocalCache private constructor(context: Context) {
         val updatedHide = _hideConfig.value.copy(hideQuickEmojiBar = true)
         updateHideConfig(updatedHide)
         prefs.edit().putBoolean(KEY_QUICK_EMOJI_HIDDEN_MIGRATED, true).apply()
+    }
+
+    private fun migrateBanglaVowelsHiddenDefault() {
+        if (prefs.getBoolean(KEY_BANGLA_VOWELS_HIDDEN_MIGRATED, false)) return
+        updateHideConfig(_hideConfig.value.copy(hideBanglaVowelsKey = true))
+        prefs.edit().putBoolean(KEY_BANGLA_VOWELS_HIDDEN_MIGRATED, true).apply()
     }
 
     fun setActiveTextStyle(styleId: String) {
@@ -385,6 +394,8 @@ class KeyboardLocalCache private constructor(context: Context) {
     private fun loadHideConfigFromPrefs(): KeyboardHideConfig {
         return KeyboardHideConfig(
             hideQuickEmojiBar = prefs.getBoolean(KEY_HIDE_QUICK_EMOJI, true),
+            hideBanglaVowelsKey = prefs.getBoolean(KEY_HIDE_BANGLA_VOWELS, true),
+            hideTranslateKey = prefs.getBoolean(KEY_HIDE_TRANSLATE, false),
             hideSuggestionBar = prefs.getBoolean(KEY_HIDE_SUGGESTIONS, false),
             hideBanglaModeKey = prefs.getBoolean(KEY_HIDE_BANGLA_MODE, false),
             hideStylesKey = prefs.getBoolean(KEY_HIDE_STYLES, false),
@@ -536,7 +547,10 @@ class KeyboardLocalCache private constructor(context: Context) {
         private const val KEY_LAST_SYNC = "last_sync"
         private const val KEY_STARTER_SEEDED = "starter_seeded"
         private const val KEY_QUICK_EMOJI_HIDDEN_MIGRATED = "quick_emoji_hidden_v2"
+        private const val KEY_BANGLA_VOWELS_HIDDEN_MIGRATED = "bangla_vowels_hidden_v1"
         private const val KEY_HIDE_QUICK_EMOJI = "hide_quick_emoji"
+        private const val KEY_HIDE_BANGLA_VOWELS = "hide_bangla_vowels"
+        private const val KEY_HIDE_TRANSLATE = "hide_translate_key"
         private const val KEY_HIDE_SUGGESTIONS = "hide_suggestions"
         private const val KEY_HIDE_BANGLA_MODE = "hide_bangla_mode"
         private const val KEY_HIDE_STYLES = "hide_styles_key"

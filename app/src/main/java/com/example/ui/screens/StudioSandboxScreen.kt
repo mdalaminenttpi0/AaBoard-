@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.SettingsInputComponent
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -56,6 +57,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +81,7 @@ import com.example.data.CustomTheme
 import com.example.data.KeyboardSettings
 import com.example.data.PresetKeyboardThemes
 import com.example.data.WordLanguage
+import com.example.engine.FirebaseGeminiTranslator
 import com.example.engine.TextStyleEngine
 import com.example.ime.BornoKeyboardView
 import com.example.ime.KeyboardController
@@ -114,7 +117,8 @@ fun StudioSandboxScreen(
     activeTextStyleId: String,
     autoPromptMicPermission: Boolean,
     onMicPromptHandled: () -> Unit,
-    onSaveWordClick: (word: String, language: WordLanguage) -> Unit
+    onSaveWordClick: (word: String, language: WordLanguage) -> Unit,
+    onNavigateToThemes: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -219,13 +223,20 @@ fun StudioSandboxScreen(
         }
     }
 
-    val controller = remember(viewModel) {
+    val coroutineScope = rememberCoroutineScope()
+    val translator = remember { FirebaseGeminiTranslator() }
+    val controller = remember(viewModel, coroutineScope) {
         KeyboardController(
             cache = viewModel.cache,
             targetProvider = { sandboxTarget },
             onSaveWordToCloud = { word, language ->
                 onSaveWordClick(word, language)
-            }
+            },
+            onSettingsSaved = { updated ->
+                viewModel.updateSettings { updated }
+            },
+            scope = coroutineScope,
+            translator = translator
         )
     }
 
@@ -246,6 +257,7 @@ fun StudioSandboxScreen(
     val clipboardHistory by viewModel.clipboardHistory.collectAsState()
     LaunchedEffect(
         settings,
+        customThemes,
         dictState,
         activeTextStyleId,
         hideConfig,
@@ -525,6 +537,28 @@ fun StudioSandboxScreen(
                                     )
                                 }
                             )
+                            Spacer(Modifier.width(6.dp))
+                            SuggestionChip(
+                                onClick = {
+                                    isKeyboardVisible = true
+                                    controller.toggleTranslatePanel()
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Translate,
+                                        contentDescription = "Open live translator",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "অনুবাদ",
+                                        fontFamily = BanglaBodyFontFamily,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.testTag("sandbox_translate_chip")
+                            )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             val lastWord = (composingText.ifBlank {
@@ -653,6 +687,41 @@ fun StudioSandboxScreen(
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    val totalText = (committedText + composingText).trim()
+                    val wordCount = if (totalText.isEmpty()) 0 else totalText.split(Regex("\\s+")).size
+                    val charCount = committedText.length + composingText.length
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "$wordCount words • $charCount chars",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("sandbox_metrics_label")
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("আসসালামু আলাইকুম", "আমি বাংলায় লিখছি", "AaBoard Pro!").forEach { sample ->
+                                SuggestionChip(
+                                    onClick = { controller.onQuickPhraseTap(sample) },
+                                    label = {
+                                        Text(
+                                            text = sample,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = BanglaBodyFontFamily
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -690,6 +759,12 @@ fun StudioSandboxScreen(
                         },
                         onHideKeyboardClick = {
                             isKeyboardVisible = false
+                        },
+                        onOpenStudioThemesClick = onNavigateToThemes,
+                        onCopyTranslatedText = { translated ->
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("AaBoard Translation", translated))
+                            viewModel.addClipboardText(translated)
                         }
                     )
                 }

@@ -30,8 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -42,16 +44,13 @@ import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInFull
-import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,9 +83,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.data.BanglaMode
 import com.example.data.KeyboardBackgroundStorage
-import com.example.data.KeyboardErgonomicsConfig
-import com.example.data.KeyboardHeightPreset
-import com.example.data.KeyboardHideConfig
 import com.example.data.KeyboardThemePalette
 import com.example.data.OneHandedMode
 import com.example.data.WordLanguage
@@ -122,7 +118,9 @@ fun BornoKeyboardView(
     onRequestMicPermissionClick: () -> Unit,
     modifier: Modifier = Modifier,
     applyNavigationInsets: Boolean = false,
-    onHideKeyboardClick: (() -> Unit)? = null
+    onHideKeyboardClick: (() -> Unit)? = null,
+    onOpenStudioThemesClick: (() -> Unit)? = null,
+    onCopyTranslatedText: ((String) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -143,9 +141,15 @@ fun BornoKeyboardView(
     var hiddenPopup by remember { mutableStateOf<HiddenKeyPopupState?>(null) }
     var rootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var activeKeyPreview by remember { mutableStateOf<KeyPreviewInfo?>(null) }
-    var showBanglaVowelsStrip by remember(uiState.activeLanguage) {
-        mutableStateOf(uiState.activeLanguage == WordLanguage.BN)
+    var showBanglaVowelsStrip by remember(
+        uiState.activeLanguage,
+        uiState.hideConfig.hideBanglaVowelsKey
+    ) {
+        mutableStateOf(
+            uiState.activeLanguage == WordLanguage.BN && !uiState.hideConfig.hideBanglaVowelsKey
+        )
     }
+    var showConjunctsStrip by remember { mutableStateOf(false) }
 
     LaunchedEffect(
         uiState.panelMode,
@@ -318,6 +322,23 @@ fun BornoKeyboardView(
                             }
                             controller.setPanelMode(next)
                         },
+                        onOpenPhrasesPanel = {
+                            performHaptic()
+                            val next = if (uiState.panelMode == KeyboardPanelMode.PHRASES) {
+                                KeyboardPanelMode.ALPHA
+                            } else {
+                                KeyboardPanelMode.PHRASES
+                            }
+                            controller.setPanelMode(next)
+                        },
+                        onOpenTranslatePanel = {
+                            performHaptic()
+                            controller.toggleTranslatePanel()
+                        },
+                        onUndoSwipeDelete = {
+                            performHaptic()
+                            controller.onUndoSwipeDelete()
+                        },
                         onVoiceTap = {
                             performHaptic()
                             onVoiceTap()
@@ -329,6 +350,82 @@ fun BornoKeyboardView(
                 }
 
                 when (uiState.panelMode) {
+                    KeyboardPanelMode.TRANSLATE -> {
+                        InKeyboardTranslatePanel(
+                            uiState = uiState,
+                            voiceState = voiceState,
+                            palette = effectivePalette,
+                            tactile3dEnabled = is3dEnabled,
+                            onSelectSourceLanguage = { lang ->
+                                performHaptic()
+                                controller.setTranslateSourceLanguage(lang)
+                            },
+                            onSelectTargetLanguage = { lang ->
+                                performHaptic()
+                                controller.setTranslateTargetLanguage(lang)
+                            },
+                            onSwapLanguages = {
+                                performHaptic()
+                                controller.swapTranslateLanguages()
+                            },
+                            onGrabFromEditor = {
+                                performHaptic()
+                                controller.grabEditorTextForTranslate()
+                            },
+                            onPasteLatestClipboard = {
+                                performHaptic()
+                                val latest = uiState.clipboardItems.firstOrNull()?.text.orEmpty()
+                                if (latest.isNotBlank()) {
+                                    controller.useTextForTranslate(latest)
+                                }
+                            },
+                            onClearTranslate = {
+                                performHaptic()
+                                controller.clearTranslate()
+                            },
+                            onRetryTranslate = {
+                                performHaptic()
+                                controller.runTranslation()
+                            },
+                            onReplaceWithTranslation = {
+                                performHaptic()
+                                controller.applyTranslationToTarget(replaceCaptured = true)
+                            },
+                            onInsertTranslation = {
+                                performHaptic()
+                                controller.applyTranslationToTarget(replaceCaptured = false)
+                            },
+                            onCopyTranslation = { translated ->
+                                performHaptic()
+                                onCopyTranslatedText?.invoke(translated)
+                            },
+                            onVoiceTap = {
+                                performHaptic()
+                                onVoiceTap()
+                            },
+                            onBackToAlpha = {
+                                performHaptic()
+                                controller.setPanelMode(KeyboardPanelMode.ALPHA)
+                            }
+                        )
+                    }
+
+                    KeyboardPanelMode.PHRASES -> {
+                        QuickPhrasesDrawerPanel(
+                            palette = effectivePalette,
+                            tactile3dEnabled = is3dEnabled,
+                            onPhraseSelected = { phrase ->
+                                performHaptic()
+                                controller.onQuickPhraseTap(phrase)
+                                controller.setPanelMode(KeyboardPanelMode.ALPHA)
+                            },
+                            onBackToAlpha = {
+                                performHaptic()
+                                controller.setPanelMode(KeyboardPanelMode.ALPHA)
+                            }
+                        )
+                    }
+
                     KeyboardPanelMode.CLIPBOARD -> {
                         ClipboardDrawerPanel(
                             items = uiState.clipboardItems,
@@ -359,10 +456,32 @@ fun BornoKeyboardView(
                     }
 
                     KeyboardPanelMode.HIDE_KEYS -> {
-                        HideKeysDrawerPanel(
-                            hideConfig = uiState.hideConfig,
-                            ergonomicsConfig = ergoCfg,
+                        InKeyboardSettingsPanel(
+                            uiState = uiState,
                             palette = effectivePalette,
+                            onSelectLanguage = { lang ->
+                                performHaptic()
+                                controller.setLanguage(lang)
+                            },
+                            onSelectBanglaMode = { mode ->
+                                performHaptic()
+                                controller.selectBanglaMode(mode, stayInPanel = true)
+                            },
+                            onUpdateSettings = { transform ->
+                                performHaptic()
+                                controller.updateSettings(transform)
+                            },
+                            onApplyTheme = { themeId, cornerDp ->
+                                performHaptic()
+                                controller.applyTheme(themeId, cornerDp)
+                            },
+                            onUpdateBackground = { transform ->
+                                controller.updateBackgroundConfig(transform)
+                            },
+                            onRemoveBackground = {
+                                performHaptic()
+                                controller.removeBackgroundImage()
+                            },
                             onUpdateHideConfig = { transform ->
                                 performHaptic()
                                 controller.updateHideConfig(transform)
@@ -375,6 +494,11 @@ fun BornoKeyboardView(
                                 performHaptic()
                                 controller.resetHideConfig()
                             },
+                            onResetAllSettings = {
+                                performHaptic()
+                                controller.resetAllSettings()
+                            },
+                            onOpenStudioThemesClick = onOpenStudioThemesClick,
                             onBackToAlpha = {
                                 performHaptic()
                                 controller.setPanelMode(KeyboardPanelMode.ALPHA)
@@ -460,12 +584,19 @@ fun BornoKeyboardView(
                     KeyboardPanelMode.ALPHA -> {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             AnimatedVisibility(
-                                visible = uiState.activeLanguage == WordLanguage.BN && showBanglaVowelsStrip
+                                visible = uiState.activeLanguage == WordLanguage.BN &&
+                                    !uiState.hideConfig.hideBanglaVowelsKey &&
+                                    showBanglaVowelsStrip
                             ) {
                                 BanglaVowelsQuickStrip(
                                     palette = effectivePalette,
                                     corner = keyCorner,
                                     tactile3dEnabled = is3dEnabled,
+                                    showConjuncts = showConjunctsStrip,
+                                    onToggleConjuncts = {
+                                        performHaptic()
+                                        showConjunctsStrip = !showConjunctsStrip
+                                    },
                                     onVowelClick = { vowel ->
                                         performHaptic()
                                         controller.onBanglaDirectGlyph(vowel)
@@ -507,6 +638,9 @@ fun BornoKeyboardView(
                                     performHaptic()
                                     controller.onBackspace()
                                 },
+                                onSwipeDeleteWord = {
+                                    controller.onDeleteWordSwipe()
+                                },
                                 onSymbolsTap = {
                                     performHaptic()
                                     controller.setPanelMode(KeyboardPanelMode.SYMBOLS)
@@ -529,6 +663,10 @@ fun BornoKeyboardView(
                                 onEnterTap = {
                                     performHaptic()
                                     controller.onEnter()
+                                },
+                                onOpenSettingsPanel = {
+                                    performHaptic()
+                                    controller.setPanelMode(KeyboardPanelMode.HIDE_KEYS)
                                 },
                                 onHideKeyboardClick = onHideKeyboardClick
                             )
@@ -795,184 +933,6 @@ private fun HiddenKeyPopupCard(
 }
 
 @Composable
-private fun HideKeysDrawerPanel(
-    hideConfig: KeyboardHideConfig,
-    ergonomicsConfig: KeyboardErgonomicsConfig,
-    palette: KeyboardThemePalette,
-    onUpdateHideConfig: ((KeyboardHideConfig) -> KeyboardHideConfig) -> Unit,
-    onUpdateErgonomics: ((KeyboardErgonomicsConfig) -> KeyboardErgonomicsConfig) -> Unit,
-    onResetHideConfig: () -> Unit,
-    onBackToAlpha: () -> Unit
-) {
-    val toggleItems: List<Triple<String, Boolean, (Boolean) -> KeyboardHideConfig>> = listOf(
-        Triple("Hide Quick Emoji Bar", hideConfig.hideQuickEmojiBar) { v -> hideConfig.copy(hideQuickEmojiBar = v) },
-        Triple("Hide Close Keyboard Key", hideConfig.hideKeyboardDismissKey) { v -> hideConfig.copy(hideKeyboardDismissKey = v) },
-        Triple("Hide Voice Mic Key", hideConfig.hideVoiceKey) { v -> hideConfig.copy(hideVoiceKey = v) },
-        Triple("Hide Emoji Picker Key", hideConfig.hideEmojiKey) { v -> hideConfig.copy(hideEmojiKey = v) },
-        Triple("Hide Font Styles (Aa) Key", hideConfig.hideStylesKey) { v -> hideConfig.copy(hideStylesKey = v) },
-        Triple("Hide Language (🌐) Key", hideConfig.hideLanguageKey) { v -> hideConfig.copy(hideLanguageKey = v) },
-        Triple("Hide Bangla Mode Key", hideConfig.hideBanglaModeKey) { v -> hideConfig.copy(hideBanglaModeKey = v) },
-        Triple("Hide Period (। / .) Key", hideConfig.hidePeriodKey) { v -> hideConfig.copy(hidePeriodKey = v) },
-        Triple("Hide Number / Extra Row", hideConfig.hideNumberRow) { v -> hideConfig.copy(hideNumberRow = v) },
-        Triple("Hide Keycap Hints", hideConfig.hideKeyHints) { v -> hideConfig.copy(hideKeyHints = v) },
-        Triple("Disable Long-Press Keys", hideConfig.hideLongPressKeys) { v -> hideConfig.copy(hideLongPressKeys = v) },
-        Triple("Hide Suggestion Bar", hideConfig.hideSuggestionBar) { v -> hideConfig.copy(hideSuggestionBar = v) }
-    )
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SpecialTextKey(
-                label = "ABC",
-                palette = palette,
-                corner = 8.dp,
-                keyHeight = 38.dp,
-                tactile3dEnabled = ergonomicsConfig.tactile3dKeysEnabled,
-                modifier = Modifier.width(56.dp),
-                onClick = onBackToAlpha
-            )
-            Text(
-                text = "Customize & Hide Keys",
-                color = palette.keyTextColor,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(palette.specialKeyBgColor)
-                    .clickable { onResetHideConfig() }
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.RestartAlt,
-                        contentDescription = "Reset hide keys",
-                        tint = palette.accentColor,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "Reset",
-                        color = palette.keyTextColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-
-        // Quick Ergonomics Bar (3D, Height & One-Handed)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val keys3dSelected = ergonomicsConfig.tactile3dKeysEnabled
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (keys3dSelected) palette.primaryColor else palette.specialKeyBgColor)
-                    .clickable {
-                        onUpdateErgonomics { it.copy(tactile3dKeysEnabled = !keys3dSelected) }
-                    }
-                    .padding(horizontal = 9.dp, vertical = 6.dp)
-                    .testTag("hide_drawer_3d_chip")
-            ) {
-                Text(
-                    text = "3D Keys",
-                    color = if (keys3dSelected) Color.White else palette.keyTextColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            KeyboardHeightPreset.entries.forEach { preset ->
-                val selected = ergonomicsConfig.heightPreset == preset
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) palette.primaryColor else palette.specialKeyBgColor)
-                        .clickable { onUpdateErgonomics { it.copy(heightPreset = preset) } }
-                        .padding(horizontal = 9.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = preset.label,
-                        color = if (selected) Color.White else palette.keyTextColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-            OneHandedMode.entries.forEach { hand ->
-                val selected = ergonomicsConfig.oneHandedMode == hand
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) palette.accentColor else palette.specialKeyBgColor)
-                        .clickable { onUpdateErgonomics { it.copy(oneHandedMode = hand) } }
-                        .padding(horizontal = 9.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = hand.label,
-                        color = if (selected) Color.White else palette.keyTextColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(144.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            items(toggleItems) { (title, isHidden, updater) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.keyBgColor)
-                        .clickable { onUpdateHideConfig { updater(!isHidden) } }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (isHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = null,
-                            tint = if (isHidden) palette.primaryColor else palette.keyTextColor.copy(alpha = 0.65f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = title,
-                            color = palette.keyTextColor,
-                            fontSize = 13.sp,
-                            fontFamily = BanglaBodyFontFamily
-                        )
-                    }
-                    Switch(
-                        checked = isHidden,
-                        onCheckedChange = { checked -> onUpdateHideConfig { updater(checked) } }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun StylesDrawerPanel(
     activeStyleId: String,
     initialCategory: StyleCategory,
@@ -1218,6 +1178,9 @@ private fun SuggestionAndEmojiBar(
     onOpenStylesPanel: () -> Unit,
     onOpenClipboardPanel: () -> Unit,
     onOpenHidePanel: () -> Unit,
+    onOpenPhrasesPanel: () -> Unit,
+    onOpenTranslatePanel: () -> Unit,
+    onUndoSwipeDelete: () -> Unit,
     onVoiceTap: () -> Unit,
     onHideKeyboardClick: (() -> Unit)?
 ) {
@@ -1264,7 +1227,7 @@ private fun SuggestionAndEmojiBar(
                 Spacer(modifier = Modifier.width(4.dp))
             }
 
-            if (uiState.activeLanguage == WordLanguage.BN) {
+            if (uiState.activeLanguage == WordLanguage.BN && !hideCfg.hideBanglaVowelsKey) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -1327,11 +1290,36 @@ private fun SuggestionAndEmojiBar(
                 Spacer(modifier = Modifier.width(4.dp))
             }
 
+            if (!hideCfg.hideTranslateKey) {
+                val translateActive = uiState.panelMode == KeyboardPanelMode.TRANSLATE
+                Box(
+                    modifier = Modifier
+                        .size(31.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (translateActive) palette.primaryColor else palette.specialKeyBgColor)
+                        .then(
+                            if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
+                        )
+                        .clickable { onOpenTranslatePanel() }
+                        .testTag("ime_translate_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Translate,
+                        contentDescription = "Live Translate",
+                        tint = if (translateActive) Color.White else palette.accentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+
             // Clipboard History Drawer toggle
             val clipboardActive = uiState.panelMode == KeyboardPanelMode.CLIPBOARD
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(31.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (clipboardActive) palette.primaryColor else palette.specialKeyBgColor)
                     .then(
@@ -1345,7 +1333,7 @@ private fun SuggestionAndEmojiBar(
                     imageVector = Icons.Default.ContentPaste,
                     contentDescription = "Clipboard history",
                     tint = if (clipboardActive) Color.White else palette.keyTextColor,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
 
@@ -1355,7 +1343,7 @@ private fun SuggestionAndEmojiBar(
             val hideActive = uiState.panelMode == KeyboardPanelMode.HIDE_KEYS
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(31.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (hideActive) palette.primaryColor else palette.specialKeyBgColor)
                     .then(
@@ -1366,14 +1354,38 @@ private fun SuggestionAndEmojiBar(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Tune,
-                    contentDescription = "Customize and hide keyboard keys",
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = "All keyboard settings",
                     tint = if (hideActive) Color.White else palette.keyTextColor,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+
+            // Quick Bilingual Phrases & Kaomoji Drawer toggle
+            val phrasesActive = uiState.panelMode == KeyboardPanelMode.PHRASES
+            Box(
+                modifier = Modifier
+                    .size(31.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (phrasesActive) palette.accentColor else palette.specialKeyBgColor)
+                    .then(
+                        if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
+                    )
+                    .clickable { onOpenPhrasesPanel() }
+                    .testTag("ime_phrases_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Bolt,
+                    contentDescription = "Quick bilingual phrases",
+                    tint = if (phrasesActive) Color.White else palette.keyTextColor,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(5.dp))
 
             Row(
                 modifier = Modifier
@@ -1382,6 +1394,37 @@ private fun SuggestionAndEmojiBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (uiState.undoDeletedText != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.primaryColor.copy(alpha = 0.24f))
+                            .then(
+                                if (tactile3dEnabled) Modifier.border(1.dp, palette.primaryColor.copy(alpha = 0.6f), RoundedCornerShape(8.dp)) else Modifier
+                            )
+                            .clickable { onUndoSwipeDelete() }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .testTag("ime_undo_delete_button")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = "Undo deleted word",
+                                tint = palette.primaryColor,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = "Undo",
+                                color = palette.keyTextColor,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
                 if (uiState.composingDisplay.length >= 2) {
                     Box(
                         modifier = Modifier
@@ -1559,12 +1602,14 @@ private fun AlphaKeyboardPanel(
     onShowHiddenOptions: (anchorLabel: String, options: List<String>) -> Unit,
     onShiftTap: () -> Unit,
     onBackspace: () -> Unit,
+    onSwipeDeleteWord: () -> Unit,
     onSymbolsTap: () -> Unit,
     onEmojiPanelTap: () -> Unit,
     onLanguageTap: () -> Unit,
     onSpaceTap: () -> Unit,
     onCursorGlide: (Int) -> Unit,
     onEnterTap: () -> Unit,
+    onOpenSettingsPanel: () -> Unit,
     onHideKeyboardClick: (() -> Unit)?
 ) {
     val hideCfg = uiState.hideConfig
@@ -1756,6 +1801,7 @@ private fun AlphaKeyboardPanel(
                     keyHeight = keyHeight,
                     isActive = shifted,
                     tactile3dEnabled = is3d,
+                    isCapsLock = uiState.shiftState == ShiftState.CAPS,
                     modifier = Modifier.weight(1.4f),
                     onClick = onShiftTap
                 )
@@ -1785,6 +1831,7 @@ private fun AlphaKeyboardPanel(
                     keyHeight = keyHeight,
                     tactile3dEnabled = is3d,
                     modifier = Modifier.weight(1.4f),
+                    onSwipeDeleteWord = onSwipeDeleteWord,
                     onBackspace = onBackspace
                 )
             }
@@ -1884,6 +1931,7 @@ private fun AlphaKeyboardPanel(
                     keyHeight = keyHeight,
                     isActive = shifted,
                     tactile3dEnabled = is3d,
+                    isCapsLock = uiState.shiftState == ShiftState.CAPS,
                     modifier = Modifier.weight(1.45f),
                     onClick = onShiftTap
                 )
@@ -1925,6 +1973,7 @@ private fun AlphaKeyboardPanel(
                     keyHeight = keyHeight,
                     tactile3dEnabled = is3d,
                     modifier = Modifier.weight(1.45f),
+                    onSwipeDeleteWord = onSwipeDeleteWord,
                     onBackspace = onBackspace
                 )
             }
@@ -2002,6 +2051,21 @@ private fun AlphaKeyboardPanel(
                     onClick = {
                         if (isBijoyAny) onBijoyTap("।") else onCharTap('.')
                     }
+                )
+            }
+            if (hideCfg.hideSuggestionBar) {
+                SpecialIconKey(
+                    icon = Icons.Default.Settings,
+                    contentDescription = "Keyboard settings",
+                    palette = palette,
+                    corner = keyCorner,
+                    keyHeight = keyHeight,
+                    isActive = false,
+                    tactile3dEnabled = is3d,
+                    modifier = Modifier
+                        .weight(1.0f)
+                        .testTag("ime_bottom_settings_button"),
+                    onClick = onOpenSettingsPanel
                 )
             }
             if (hideCfg.hideSuggestionBar && !hideCfg.hideKeyboardDismissKey && onHideKeyboardClick != null) {
