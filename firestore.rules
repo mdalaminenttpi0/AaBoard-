@@ -1,0 +1,188 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidHex(hex) {
+      return hex is string && hex.size() >= 7 && hex.size() <= 9 && hex.matches('^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$');
+    }
+
+    function isValidDictionaryEntry(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.word is string &&
+             data.word.size() >= 1 &&
+             data.word.size() <= 60 &&
+             (!('shortcut' in data) || (data.shortcut is string && data.shortcut.size() <= 24)) &&
+             data.language in ['EN', 'BN'] &&
+             data.frequency is int &&
+             data.frequency >= 0 &&
+             data.frequency <= 1000000 &&
+             (!('emojiHint' in data) || (data.emojiHint is string && data.emojiHint.size() <= 16));
+    }
+
+    function isValidKeyboardSettings(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.themeId is string &&
+             data.themeId.size() >= 1 &&
+             data.themeId.size() <= 40 &&
+             isValidHex(data.customPrimaryHex) &&
+             isValidHex(data.customSurfaceHex) &&
+             isValidHex(data.customKeyBgHex) &&
+             isValidHex(data.customKeyTextHex) &&
+             data.banglaMode in ['AVRO', 'BIJOY', 'BIJOY_CLASSIC'] &&
+             data.autoCorrectEnabled is bool &&
+             data.emojiSuggestionsEnabled is bool &&
+             data.voiceTypingEnabled is bool &&
+             data.hapticEnabled is bool &&
+             data.keyCornerRadiusDp is int &&
+             data.keyCornerRadiusDp >= 0 &&
+             data.keyCornerRadiusDp <= 24;
+    }
+
+    function isValidCustomTheme(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 40 &&
+             isValidHex(data.primaryHex) &&
+             isValidHex(data.surfaceHex) &&
+             isValidHex(data.keyBgHex) &&
+             isValidHex(data.keyTextHex) &&
+             isValidHex(data.accentHex) &&
+             data.keyStyle in ['ROUNDED', 'PILL', 'SHARP', 'GLASS'];
+    }
+
+    match /users/{userId}/dictionary/{entryId} {
+      allow get: if isOwner(userId) && isValidId(entryId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(entryId) &&
+                       incoming().keys().hasAll(['userId', 'word', 'language', 'frequency', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'word', 'shortcut', 'language', 'frequency', 'emojiHint', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidDictionaryEntry(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(entryId) &&
+                       isValidDictionaryEntry(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['word', 'shortcut', 'language', 'frequency', 'emojiHint', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(entryId);
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && settingId == 'preferences';
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       settingId == 'preferences' &&
+                       incoming().keys().hasAll([
+                         'userId', 'themeId', 'customPrimaryHex', 'customSurfaceHex',
+                         'customKeyBgHex', 'customKeyTextHex', 'banglaMode',
+                         'autoCorrectEnabled', 'emojiSuggestionsEnabled', 'voiceTypingEnabled',
+                         'hapticEnabled', 'keyCornerRadiusDp', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'themeId', 'customPrimaryHex', 'customSurfaceHex',
+                         'customKeyBgHex', 'customKeyTextHex', 'banglaMode',
+                         'autoCorrectEnabled', 'emojiSuggestionsEnabled', 'voiceTypingEnabled',
+                         'hapticEnabled', 'keyCornerRadiusDp', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidKeyboardSettings(incoming());
+
+      allow update: if isOwner(userId) &&
+                       settingId == 'preferences' &&
+                       isValidKeyboardSettings(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'themeId', 'customPrimaryHex', 'customSurfaceHex',
+                         'customKeyBgHex', 'customKeyTextHex', 'banglaMode',
+                         'autoCorrectEnabled', 'emojiSuggestionsEnabled', 'voiceTypingEnabled',
+                         'hapticEnabled', 'keyCornerRadiusDp', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && settingId == 'preferences';
+    }
+
+    match /users/{userId}/themes/{themeId} {
+      allow get: if isOwner(userId) && isValidId(themeId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(themeId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'primaryHex', 'surfaceHex',
+                         'keyBgHex', 'keyTextHex', 'accentHex', 'keyStyle',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'primaryHex', 'surfaceHex',
+                         'keyBgHex', 'keyTextHex', 'accentHex', 'keyStyle',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidCustomTheme(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(themeId) &&
+                       isValidCustomTheme(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'primaryHex', 'surfaceHex', 'keyBgHex',
+                         'keyTextHex', 'accentHex', 'keyStyle', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(themeId);
+    }
+  }
+}

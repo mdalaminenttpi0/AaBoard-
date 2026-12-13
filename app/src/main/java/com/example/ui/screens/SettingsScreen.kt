@@ -1,0 +1,493 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
+import com.example.R
+import com.example.data.BanglaMode
+import com.example.data.KeyboardSettings
+import com.example.ui.BornoStudioViewModel
+import com.example.ui.auth.onGoogleSignInClicked
+import com.example.ui.auth.signOut
+import com.google.firebase.auth.FirebaseUser
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen(
+    viewModel: BornoStudioViewModel,
+    settings: KeyboardSettings,
+    currentUser: FirebaseUser?,
+    onSignedOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val hideConfig by viewModel.hideConfig.collectAsState()
+
+    var hasMicPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val micLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPermission = granted
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Bangla Layout Mode Card
+            Text("Bangla Typing Engine", style = MaterialTheme.typography.titleMedium)
+            BanglaMode.entries.forEach { mode ->
+                val selected = settings.safeBanglaMode() == mode
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = if (selected) 2.dp else 0.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .clickable { viewModel.setBanglaMode(mode) }
+                        .testTag("bangla_mode_${mode.name.lowercase()}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = { viewModel.setBanglaMode(mode) }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(mode.label, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = mode.subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Smart Typing Features
+            Text("Intelligence & Feedback", style = MaterialTheme.typography.titleMedium)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SettingToggleRow(
+                        title = "Bilingual Auto-Correct",
+                        subtitle = "Automatically correct English & Bangla typos on Space",
+                        checked = settings.autoCorrectEnabled,
+                        tag = "toggle_auto_correct",
+                        onCheckedChange = { checked ->
+                            viewModel.updateSettings { it.copy(autoCorrectEnabled = checked) }
+                        }
+                    )
+                    SettingToggleRow(
+                        title = "Quick Emoji Suggestions Bar",
+                        subtitle = "Hidden by default — show emoji bar under suggestions",
+                        checked = !hideConfig.hideQuickEmojiBar && settings.emojiSuggestionsEnabled,
+                        tag = "toggle_emoji_suggestions",
+                        onCheckedChange = { checked ->
+                            viewModel.updateHideConfig { it.copy(hideQuickEmojiBar = !checked) }
+                        }
+                    )
+                    SettingToggleRow(
+                        title = "Voice Typing Button",
+                        subtitle = "Show quick microphone dictation on the suggestion strip",
+                        checked = settings.voiceTypingEnabled,
+                        tag = "toggle_voice_typing",
+                        onCheckedChange = { checked ->
+                            viewModel.updateSettings { it.copy(voiceTypingEnabled = checked) }
+                        }
+                    )
+                    SettingToggleRow(
+                        title = "Haptic Keypress Feedback",
+                        subtitle = "Subtle tactile vibration on every key tap",
+                        checked = settings.hapticEnabled,
+                        tag = "toggle_haptic",
+                        onCheckedChange = { checked ->
+                            viewModel.updateSettings { it.copy(hapticEnabled = checked) }
+                        }
+                    )
+
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Keycap Corner Radius: ${settings.keyCornerRadiusDp} dp",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Slider(
+                        value = settings.keyCornerRadiusDp.toFloat(),
+                        onValueChange = { value ->
+                            val dp = value.roundToInt().toLong().coerceIn(2L, 22L)
+                            viewModel.updateSettings { it.copy(keyCornerRadiusDp = dp) }
+                        },
+                        valueRange = 2f..22f
+                    )
+                }
+            }
+
+            // All Hide-Key Controls
+            Text("Hide Keys & Toolbar Controls", style = MaterialTheme.typography.titleMedium)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SettingToggleRow(
+                        title = "Hide Quick Emoji Bar",
+                        subtitle = "Keep the quick emoji strip hidden while typing",
+                        checked = hideConfig.hideQuickEmojiBar,
+                        tag = "toggle_hide_quick_emoji",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideQuickEmojiBar = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Suggestion Toolbar",
+                        subtitle = "Hide top suggestion & mode bar for compact layout",
+                        checked = hideConfig.hideSuggestionBar,
+                        tag = "toggle_hide_suggestion_bar",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideSuggestionBar = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Close Keyboard Key",
+                        subtitle = "Hide the keyboard dismiss (▼) button",
+                        checked = hideConfig.hideKeyboardDismissKey,
+                        tag = "toggle_hide_dismiss_key",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideKeyboardDismissKey = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Voice Mic Key",
+                        subtitle = "Hide the voice typing microphone button",
+                        checked = hideConfig.hideVoiceKey,
+                        tag = "toggle_hide_voice_key",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideVoiceKey = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Emoji Picker Key",
+                        subtitle = "Hide the smiley emoji panel key beside Space",
+                        checked = hideConfig.hideEmojiKey,
+                        tag = "toggle_hide_emoji_key",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideEmojiKey = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Font Styles (Aa) Key",
+                        subtitle = "Hide the Aa style drawer button from the bar",
+                        checked = hideConfig.hideStylesKey,
+                        tag = "toggle_hide_styles_key",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideStylesKey = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Language Switch (🌐) Key",
+                        subtitle = "Hide the English/Bangla globe key beside Space",
+                        checked = hideConfig.hideLanguageKey,
+                        tag = "toggle_hide_language_key",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideLanguageKey = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Bangla Mode Key",
+                        subtitle = "Hide Avro / বিজয় / Classic toggle chip",
+                        checked = hideConfig.hideBanglaModeKey,
+                        tag = "toggle_hide_bangla_mode_key",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideBanglaModeKey = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Period (। / .) Key",
+                        subtitle = "Hide the punctuation key right of Spacebar",
+                        checked = hideConfig.hidePeriodKey,
+                        tag = "toggle_hide_period_key",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hidePeriodKey = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Number Row",
+                        subtitle = "Hide the top 1–0 / ১–০ number row on the main keyboard",
+                        checked = hideConfig.hideNumberRow,
+                        tag = "toggle_hide_number_row",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideNumberRow = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Hide Keycap Secondary Hints",
+                        subtitle = "Hide small numbers & phonetic hints on letter keys",
+                        checked = hideConfig.hideKeyHints,
+                        tag = "toggle_hide_key_hints",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideKeyHints = v) } }
+                    )
+                    SettingToggleRow(
+                        title = "Disable Long-Press Hidden Keys",
+                        subtitle = "Disable hidden numbers & symbols on long press",
+                        checked = hideConfig.hideLongPressKeys,
+                        tag = "toggle_hide_long_press",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideLongPressKeys = v) } }
+                    )
+
+                    OutlinedButton(
+                        onClick = { viewModel.resetHideConfig() },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reset_hide_keys_button")
+                    ) {
+                        Text("Restore Default Key Visibility")
+                    }
+                }
+            }
+
+            // Voice Permission Card
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("Voice Typing Microphone", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = if (hasMicPermission) "Permission granted for en-US & bn-BD"
+                                else "Microphone permission not granted",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (!hasMicPermission) {
+                        Button(onClick = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }) {
+                            Text("Allow")
+                        }
+                    }
+                }
+            }
+
+            // Optional Cloud Sync / Google Account
+            var isSigningIn by remember { mutableStateOf(false) }
+            var authError by remember { mutableStateOf<String?>(null) }
+
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (currentUser != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = currentUser.displayName ?: "Signed-in User",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = currentUser.email ?: "Cloud sync enabled",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                signOut(
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onBeforeSignOut = { viewModel.cache.clearCloudUserAssociationOnSignOut() },
+                                    onSignOutComplete = onSignedOut
+                                )
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sign_out_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.sign_out))
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CloudSync,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Cloud Sync (Optional)",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "No Google sign-in required. Connect anytime to back up dictionary & themes.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (authError != null) {
+                            Text(
+                                text = authError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                authError = null
+                                isSigningIn = true
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    onAuthSuccess = { isSigningIn = false },
+                                    onAuthError = { msg ->
+                                        isSigningIn = false
+                                        authError = msg
+                                    },
+                                    scope = scope,
+                                    onAuthCancelled = { isSigningIn = false }
+                                )
+                            },
+                            enabled = !isSigningIn,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("google_sign_in_optional_button")
+                        ) {
+                            Text(if (isSigningIn) "Connecting…" else stringResource(R.string.auth_sign_in_google))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    tag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(tag)
+        )
+    }
+}

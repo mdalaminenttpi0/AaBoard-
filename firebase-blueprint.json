@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "DictionaryEntry": {
+      "title": "DictionaryEntry",
+      "description": "A personal bilingual word or shortcut entry synchronized across user devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "word": {
+          "type": "string",
+          "description": "Target English or Bangla word."
+        },
+        "shortcut": {
+          "type": "string",
+          "description": "Optional trigger shortcut for quick expansion."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["EN", "BN"],
+          "description": "Language code of the dictionary entry."
+        },
+        "frequency": {
+          "type": "integer",
+          "description": "Usage count used to rank prediction candidates."
+        },
+        "emojiHint": {
+          "type": "string",
+          "description": "Optional associated emoji suggested when typing this word."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "word", "language", "frequency", "createdAt", "updatedAt"]
+    },
+    "KeyboardSettings": {
+      "title": "KeyboardSettings",
+      "description": "User keyboard preferences, active Bangla layout mode, and theme configuration.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "themeId": {
+          "type": "string",
+          "description": "Active preset or custom theme identifier."
+        },
+        "customPrimaryHex": {
+          "type": "string",
+          "description": "Hex color for keyboard primary accent."
+        },
+        "customSurfaceHex": {
+          "type": "string",
+          "description": "Hex color for keyboard background surface."
+        },
+        "customKeyBgHex": {
+          "type": "string",
+          "description": "Hex color for standard keycap background."
+        },
+        "customKeyTextHex": {
+          "type": "string",
+          "description": "Hex color for keycap label text."
+        },
+        "banglaMode": {
+          "type": "string",
+          "enum": ["AVRO", "BIJOY"],
+          "description": "Active Bangla input method (Avro phonetic or Bijoy fixed layout)."
+        },
+        "autoCorrectEnabled": {
+          "type": "boolean",
+          "description": "Whether bilingual auto-correct is enabled."
+        },
+        "emojiSuggestionsEnabled": {
+          "type": "boolean",
+          "description": "Whether contextual emoji suggestions are enabled."
+        },
+        "voiceTypingEnabled": {
+          "type": "boolean",
+          "description": "Whether voice typing button is enabled on the keyboard."
+        },
+        "hapticEnabled": {
+          "type": "boolean",
+          "description": "Whether haptic feedback on keypress is enabled."
+        },
+        "keyCornerRadiusDp": {
+          "type": "integer",
+          "description": "Corner radius in dp for keyboard keys."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "themeId",
+        "customPrimaryHex",
+        "customSurfaceHex",
+        "customKeyBgHex",
+        "customKeyTextHex",
+        "banglaMode",
+        "autoCorrectEnabled",
+        "emojiSuggestionsEnabled",
+        "voiceTypingEnabled",
+        "hapticEnabled",
+        "keyCornerRadiusDp",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomTheme": {
+      "title": "CustomTheme",
+      "description": "User-created custom keyboard theme saved to the cloud.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the custom theme."
+        },
+        "primaryHex": {
+          "type": "string",
+          "description": "Primary accent hex color."
+        },
+        "surfaceHex": {
+          "type": "string",
+          "description": "Keyboard canvas background hex color."
+        },
+        "keyBgHex": {
+          "type": "string",
+          "description": "Key background hex color."
+        },
+        "keyTextHex": {
+          "type": "string",
+          "description": "Key text hex color."
+        },
+        "accentHex": {
+          "type": "string",
+          "description": "Special action key hex color."
+        },
+        "keyStyle": {
+          "type": "string",
+          "enum": ["ROUNDED", "PILL", "SHARP", "GLASS"],
+          "description": "Visual style of keycaps."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "primaryHex",
+        "surfaceHex",
+        "keyBgHex",
+        "keyTextHex",
+        "accentHex",
+        "keyStyle",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/dictionary/{entryId}": {
+      "schema": { "$ref": "#/entities/DictionaryEntry" },
+      "description": "Per-user synchronized bilingual personal dictionary entries."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/KeyboardSettings" },
+      "description": "Per-user synced keyboard preferences document (settingId='preferences')."
+    },
+    "/users/{userId}/themes/{themeId}": {
+      "schema": { "$ref": "#/entities/CustomTheme" },
+      "description": "Per-user custom keyboard themes."
+    }
+  }
+}

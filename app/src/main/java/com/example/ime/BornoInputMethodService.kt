@@ -1,0 +1,228 @@
+package com.example.ime
+
+import android.content.Intent
+import android.inputmethodservice.InputMethodService
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.example.MainActivity
+import com.example.data.BornoSyncRepository
+import com.example.data.KeyboardLocalCache
+import com.example.data.PresetKeyboardThemes
+import com.example.data.WordLanguage
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Android System InputMethodService for BornoKey.
+ * Hosts Jetpack Compose BornoKeyboardView with full lifecycle/savedstate wiring,
+ * real InputConnection integration, SpeechRecognizer voice typing, and Firestore dictionary save.
+ */
+class BornoInputMethodService : InputMethodService(),
+    LifecycleOwner,
+    ViewModelStoreOwner,
+    SavedStateRegistryOwner {
+
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val savedStateRegistryController = SavedStateRegistryController.create(this)
+    override val viewModelStore: ViewModelStore = ViewModelStore()
+
+    override val lifecycle: Lifecycle
+        get() = lifecycleRegistry
+
+    override val savedStateRegistry: SavedStateRegistry
+        get() = savedStateRegistryController.savedStateRegistry
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private lateinit var cache: KeyboardLocalCache
+    private lateinit var controller: KeyboardController
+    private lateinit var voiceManager: VoiceTypingManager
+    private var syncRepo: BornoSyncRepository? = null
+
+    private val imeTextTarget = object : KeyboardTextTarget {
+        private val ic: InputConnection?
+            get() = currentInputConnection
+
+        override fun setComposing(text: String) {
+            ic?.setComposingText(text, 1)
+        }
+
+        override fun commitText(text: String) {
+            ic?.commitText(text, 1)
+        }
+
+        override fun finishComposing() {
+            ic?.finishComposingText()
+        }
+
+        override fun deleteBeforeCursor(count: Int) {
+            ic?.deleteSurroundingText(count, 0)
+        }
+
+        override fun getCharBeforeCursor(): Char? {
+            return ic?.getTextBeforeCursor(1, 0)?.firstOrNull()
+        }
+
+        override fun performEnterAction() {
+            val info = currentInputEditorInfo
+            val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+            if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+                ic?.performEditorAction(action)
+            } else {
+                ic?.commitText("\n", 1)
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        savedStateRegistryController.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+
+        cache = KeyboardLocalCache.get(applicationContext)
+        syncRepo = try {
+            BornoSyncRepository(applicationContext)
+        } catch (_: Exception) {
+            null
+        }
+
+        controller = KeyboardController(
+            cache = cache,
+            targetProvider = { imeTextTarget },
+            onSaveWordToCloud = { word, language ->
+                saveLearnedWord(word, language)
+            }
+        )
+
+        voiceManager = VoiceTypingManager(applicationContext) { recognized ->
+            controller.onVoiceResult(recognized)
+        }
+    }
+
+    override fun onCreateInputView(): View {
+        val decorView = window?.window?.decorView
+        decorView?.let {
+            it.setViewTreeLifecycleOwner(this)
+            it.setViewTreeViewModelStoreOwner(this)
+            it.setViewTreeSavedStateRegistryOwner(this)
+        }
+
+        return ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewTreeLifecycleOwner(this@BornoInputMethodService)
+            setViewTreeViewModelStoreOwner(this@BornoInputMethodService)
+            setViewTreeSavedStateRegistryOwner(this@BornoInputMethodService)
+            setContent {
+                val uiState by controller.uiState.collectAsState()
+                val voiceState by voiceManager.state.collectAsState()
+                val cachedSettings by cache.settings.collectAsState()
+                val cachedCustomThemes by cache.customThemes.collectAsState()
+                val cachedBackground by cache.backgroundConfig.collectAsState()
+                LaunchedEffect(cachedSettings, cachedBackground) {
+                    controller.syncFromCache()
+                }
+                val palette = PresetKeyboardThemes.resolvePalette(cachedSettings, cachedCustomThemes)
+
+                BornoKeyboardView(
+                    uiState = uiState,
+                    voiceState = voiceState,
+                    palette = palette,
+                    controller = controller,
+                    applyNavigationInsets = true,
+                    onVoiceTap = {
+                        if (voiceState is VoiceTypingState.Listening) {
+                            voiceManager.stopListening()
+                        } else if (voiceState is VoiceTypingState.Error || voiceState is VoiceTypingState.PermissionRequired) {
+                            voiceManager.dismissError()
+                        } else {
+                            voiceManager.startListening(uiState.activeLanguage)
+                        }
+                    },
+                    onRequestMicPermissionClick = {
+                        val intent = Intent(this@BornoInputMethodService, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            putExtra(EXTRA_REQUEST_MIC_PERMISSION, true)
+                        }
+                        startActivity(intent)
+                    },
+                    onHideKeyboardClick = {
+                        requestHideSelf(0)
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        controller.syncFromCache()
+        controller.resetSession()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        voiceManager.stopListening()
+        controller.resetSession()
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+    }
+
+    override fun onDestroy() {
+        voiceManager.destroy()
+        serviceScope.cancel()
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        viewModelStore.clear()
+        super.onDestroy()
+    }
+
+    private fun saveLearnedWord(word: String, language: WordLanguage) {
+        val uid = Firebase.auth.currentUser?.uid
+        val repo = syncRepo
+        if (uid == null || repo == null) {
+            cache.addLocalDictionaryEntry(
+                word = word,
+                shortcut = "",
+                language = language,
+                emojiHint = ""
+            )
+            return
+        }
+        serviceScope.launch {
+            repo.addDictionaryEntry(
+                userId = uid,
+                word = word,
+                shortcut = "",
+                language = language,
+                emojiHint = ""
+            )
+        }
+    }
+
+    companion object {
+        const val EXTRA_REQUEST_MIC_PERMISSION = "extra_request_mic_permission"
+    }
+}

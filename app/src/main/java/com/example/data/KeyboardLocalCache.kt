@@ -1,0 +1,430 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.engine.TextStyleEngine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * Fast local cache backed by SharedPreferences + StateFlow so BornoInputMethodService
+ * and the Studio App work seamlessly offline/without sign-in, and stay synced when signed in.
+ */
+class KeyboardLocalCache private constructor(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(loadSettingsFromPrefs())
+    val settings: StateFlow<KeyboardSettings> = _settings.asStateFlow()
+
+    private val _dictionary = MutableStateFlow(loadDictionaryFromPrefs())
+    val dictionary: StateFlow<List<DictionaryEntry>> = _dictionary.asStateFlow()
+
+    private val _customThemes = MutableStateFlow(loadCustomThemesFromPrefs())
+    val customThemes: StateFlow<List<CustomTheme>> = _customThemes.asStateFlow()
+
+    private val _activeLanguage = MutableStateFlow(loadLanguageFromPrefs())
+    val activeLanguage: StateFlow<WordLanguage> = _activeLanguage.asStateFlow()
+
+    private val _activeTextStyleId = MutableStateFlow(
+        prefs.getString(KEY_TEXT_STYLE_ID, TextStyleEngine.NORMAL_STYLE_ID)
+            ?: TextStyleEngine.NORMAL_STYLE_ID
+    )
+    val activeTextStyleId: StateFlow<String> = _activeTextStyleId.asStateFlow()
+
+    private val _lastSyncMillis = MutableStateFlow(prefs.getLong(KEY_LAST_SYNC, 0L))
+    val lastSyncMillis: StateFlow<Long> = _lastSyncMillis.asStateFlow()
+
+    private val _hideConfig = MutableStateFlow(loadHideConfigFromPrefs())
+    val hideConfig: StateFlow<KeyboardHideConfig> = _hideConfig.asStateFlow()
+
+    private val _backgroundConfig = MutableStateFlow(loadBackgroundConfigFromPrefs())
+    val backgroundConfig: StateFlow<KeyboardBackgroundConfig> = _backgroundConfig.asStateFlow()
+
+    init {
+        seedStarterLocalDictionaryIfEmpty()
+        migrateQuickEmojiHiddenDefault()
+    }
+
+    fun updateHideConfig(config: KeyboardHideConfig) {
+        _hideConfig.value = config
+        prefs.edit()
+            .putBoolean(KEY_HIDE_QUICK_EMOJI, config.hideQuickEmojiBar)
+            .putBoolean(KEY_HIDE_SUGGESTIONS, config.hideSuggestionBar)
+            .putBoolean(KEY_HIDE_BANGLA_MODE, config.hideBanglaModeKey)
+            .putBoolean(KEY_HIDE_STYLES, config.hideStylesKey)
+            .putBoolean(KEY_HIDE_VOICE, config.hideVoiceKey)
+            .putBoolean(KEY_HIDE_EMOJI_KEY, config.hideEmojiKey)
+            .putBoolean(KEY_HIDE_LANG_KEY, config.hideLanguageKey)
+            .putBoolean(KEY_HIDE_PERIOD_KEY, config.hidePeriodKey)
+            .putBoolean(KEY_HIDE_NUMBER_ROW, config.hideNumberRow)
+            .putBoolean(KEY_HIDE_KEY_HINTS, config.hideKeyHints)
+            .putBoolean(KEY_HIDE_DISMISS_KEY, config.hideKeyboardDismissKey)
+            .putBoolean(KEY_HIDE_LONG_PRESS, config.hideLongPressKeys)
+            .apply()
+    }
+
+    fun resetHideConfig() {
+        updateHideConfig(KeyboardHideConfig())
+    }
+
+    fun updateBackgroundConfig(config: KeyboardBackgroundConfig) {
+        val sanitized = config.copy(
+            overlayAlpha = config.overlayAlpha.coerceIn(0f, 0.88f),
+            keyBgAlpha = config.keyBgAlpha.coerceIn(0.25f, 1f)
+        )
+        _backgroundConfig.value = sanitized
+        prefs.edit().apply {
+            if (sanitized.imagePath.isNullOrBlank()) {
+                remove(KEY_BG_IMAGE_PATH)
+            } else {
+                putString(KEY_BG_IMAGE_PATH, sanitized.imagePath)
+            }
+            putFloat(KEY_BG_OVERLAY_ALPHA, sanitized.overlayAlpha)
+            putFloat(KEY_BG_KEY_ALPHA, sanitized.keyBgAlpha)
+        }.apply()
+    }
+
+    fun clearBackgroundImage() {
+        KeyboardBackgroundStorage.deleteBackgroundFile(_backgroundConfig.value.imagePath)
+        updateBackgroundConfig(_backgroundConfig.value.copy(imagePath = null))
+    }
+
+    private fun migrateQuickEmojiHiddenDefault() {
+        if (prefs.getBoolean(KEY_QUICK_EMOJI_HIDDEN_MIGRATED, false)) return
+        val updatedSettings = _settings.value.copy(emojiSuggestionsEnabled = false)
+        updateSettings(updatedSettings)
+        val updatedHide = _hideConfig.value.copy(hideQuickEmojiBar = true)
+        updateHideConfig(updatedHide)
+        prefs.edit().putBoolean(KEY_QUICK_EMOJI_HIDDEN_MIGRATED, true).apply()
+    }
+
+    fun setActiveTextStyle(styleId: String) {
+        val normalized = styleId.ifBlank { TextStyleEngine.NORMAL_STYLE_ID }
+        _activeTextStyleId.value = normalized
+        prefs.edit().putString(KEY_TEXT_STYLE_ID, normalized).apply()
+    }
+
+    fun updateSettings(settings: KeyboardSettings) {
+        _settings.value = settings
+        prefs.edit()
+            .putString(KEY_THEME_ID, settings.themeId)
+            .putString(KEY_PRIMARY_HEX, settings.customPrimaryHex)
+            .putString(KEY_SURFACE_HEX, settings.customSurfaceHex)
+            .putString(KEY_KEY_BG_HEX, settings.customKeyBgHex)
+            .putString(KEY_KEY_TEXT_HEX, settings.customKeyTextHex)
+            .putString(KEY_BANGLA_MODE, settings.banglaMode)
+            .putBoolean(KEY_AUTO_CORRECT, settings.autoCorrectEnabled)
+            .putBoolean(KEY_EMOJI_SUGGEST, settings.emojiSuggestionsEnabled)
+            .putBoolean(KEY_VOICE_TYPING, settings.voiceTypingEnabled)
+            .putBoolean(KEY_HAPTIC, settings.hapticEnabled)
+            .putLong(KEY_CORNER_RADIUS, settings.keyCornerRadiusDp)
+            .apply()
+    }
+
+    fun updateDictionary(entries: List<DictionaryEntry>) {
+        _dictionary.value = entries
+        saveDictionaryList(entries)
+    }
+
+    fun addLocalDictionaryEntry(
+        word: String,
+        shortcut: String,
+        language: WordLanguage,
+        emojiHint: String
+    ) {
+        val entry = DictionaryEntry(
+            id = "local_${UUID.randomUUID().toString().take(8)}",
+            userId = "local",
+            word = word.trim(),
+            shortcut = shortcut.trim(),
+            language = language.name,
+            frequency = 1L,
+            emojiHint = emojiHint.trim()
+        )
+        val updated = listOf(entry) + _dictionary.value
+        updateDictionary(updated)
+    }
+
+    fun updateLocalDictionaryEntry(
+        entryId: String,
+        word: String,
+        shortcut: String,
+        language: WordLanguage,
+        frequency: Long,
+        emojiHint: String
+    ) {
+        val updated = _dictionary.value.map { existing ->
+            if (existing.id == entryId) {
+                existing.copy(
+                    word = word.trim(),
+                    shortcut = shortcut.trim(),
+                    language = language.name,
+                    frequency = frequency,
+                    emojiHint = emojiHint.trim()
+                )
+            } else {
+                existing
+            }
+        }
+        updateDictionary(updated)
+    }
+
+    fun deleteLocalDictionaryEntry(entryId: String) {
+        val updated = _dictionary.value.filterNot { it.id == entryId }
+        updateDictionary(updated)
+    }
+
+    fun updateCustomThemes(themes: List<CustomTheme>) {
+        _customThemes.value = themes
+        saveCustomThemesList(themes)
+    }
+
+    fun addLocalCustomTheme(
+        name: String,
+        primaryHex: String,
+        surfaceHex: String,
+        keyBgHex: String,
+        keyTextHex: String,
+        accentHex: String,
+        keyStyle: KeyStyle
+    ): String {
+        val id = "local_theme_${UUID.randomUUID().toString().take(8)}"
+        val theme = CustomTheme(
+            id = id,
+            userId = "local",
+            name = name.trim(),
+            primaryHex = primaryHex,
+            surfaceHex = surfaceHex,
+            keyBgHex = keyBgHex,
+            keyTextHex = keyTextHex,
+            accentHex = accentHex,
+            keyStyle = keyStyle.name
+        )
+        updateCustomThemes(listOf(theme) + _customThemes.value)
+        return id
+    }
+
+    fun deleteLocalCustomTheme(themeId: String) {
+        updateCustomThemes(_customThemes.value.filterNot { it.id == themeId })
+    }
+
+    fun setActiveLanguage(lang: WordLanguage) {
+        _activeLanguage.value = lang
+        prefs.edit().putString(KEY_ACTIVE_LANGUAGE, lang.name).apply()
+    }
+
+    fun clearCloudUserAssociationOnSignOut() {
+        _lastSyncMillis.value = 0L
+        prefs.edit().remove(KEY_LAST_SYNC).apply()
+    }
+
+    private fun seedStarterLocalDictionaryIfEmpty() {
+        if (prefs.getBoolean(KEY_STARTER_SEEDED, false) || _dictionary.value.isNotEmpty()) return
+        val starters = listOf(
+            DictionaryEntry("starter_0", "local", "ভালোবাসা", "lv", WordLanguage.BN.name, 6L, "❤️"),
+            DictionaryEntry("starter_1", "local", "ধন্যবাদ", "dhn", WordLanguage.BN.name, 5L, "🙏"),
+            DictionaryEntry("starter_2", "local", "বাংলাদেশ", "bd", WordLanguage.BN.name, 4L, "🇧🇩"),
+            DictionaryEntry("starter_3", "local", "আসসালামু আলাইকুম", "slm", WordLanguage.BN.name, 3L, "🌙"),
+            DictionaryEntry("starter_4", "local", "Be right back", "brb", WordLanguage.EN.name, 2L, "⏳"),
+            DictionaryEntry("starter_5", "local", "On my way", "omw", WordLanguage.EN.name, 1L, "🚀")
+        )
+        _dictionary.value = starters
+        saveDictionaryList(starters)
+        prefs.edit().putBoolean(KEY_STARTER_SEEDED, true).apply()
+    }
+
+    private fun saveDictionaryList(entries: List<DictionaryEntry>) {
+        val arr = JSONArray()
+        entries.forEach { entry ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", entry.id)
+                    put("userId", entry.userId)
+                    put("word", entry.word)
+                    put("shortcut", entry.shortcut)
+                    put("language", entry.language)
+                    put("frequency", entry.frequency)
+                    put("emojiHint", entry.emojiHint)
+                }
+            )
+        }
+        val now = System.currentTimeMillis()
+        _lastSyncMillis.value = now
+        prefs.edit()
+            .putString(KEY_DICTIONARY_JSON, arr.toString())
+            .putLong(KEY_LAST_SYNC, now)
+            .apply()
+    }
+
+    private fun saveCustomThemesList(themes: List<CustomTheme>) {
+        val arr = JSONArray()
+        themes.forEach { theme ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", theme.id)
+                    put("userId", theme.userId)
+                    put("name", theme.name)
+                    put("primaryHex", theme.primaryHex)
+                    put("surfaceHex", theme.surfaceHex)
+                    put("keyBgHex", theme.keyBgHex)
+                    put("keyTextHex", theme.keyTextHex)
+                    put("accentHex", theme.accentHex)
+                    put("keyStyle", theme.keyStyle)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_THEMES_JSON, arr.toString()).apply()
+    }
+
+    private fun loadLanguageFromPrefs(): WordLanguage {
+        val raw = prefs.getString(KEY_ACTIVE_LANGUAGE, WordLanguage.EN.name)
+        return enumValues<WordLanguage>().firstOrNull { it.name == raw } ?: WordLanguage.EN
+    }
+
+    private fun loadSettingsFromPrefs(): KeyboardSettings {
+        return KeyboardSettings(
+            themeId = prefs.getString(KEY_THEME_ID, "bengal_indigo") ?: "bengal_indigo",
+            customPrimaryHex = prefs.getString(KEY_PRIMARY_HEX, "#3B82F6") ?: "#3B82F6",
+            customSurfaceHex = prefs.getString(KEY_SURFACE_HEX, "#0F172A") ?: "#0F172A",
+            customKeyBgHex = prefs.getString(KEY_KEY_BG_HEX, "#1E293B") ?: "#1E293B",
+            customKeyTextHex = prefs.getString(KEY_KEY_TEXT_HEX, "#F8FAFC") ?: "#F8FAFC",
+            banglaMode = prefs.getString(KEY_BANGLA_MODE, BanglaMode.AVRO.name) ?: BanglaMode.AVRO.name,
+            autoCorrectEnabled = prefs.getBoolean(KEY_AUTO_CORRECT, true),
+            emojiSuggestionsEnabled = prefs.getBoolean(KEY_EMOJI_SUGGEST, false),
+            voiceTypingEnabled = prefs.getBoolean(KEY_VOICE_TYPING, true),
+            hapticEnabled = prefs.getBoolean(KEY_HAPTIC, true),
+            keyCornerRadiusDp = prefs.getLong(KEY_CORNER_RADIUS, 10L)
+        )
+    }
+
+    private fun loadHideConfigFromPrefs(): KeyboardHideConfig {
+        return KeyboardHideConfig(
+            hideQuickEmojiBar = prefs.getBoolean(KEY_HIDE_QUICK_EMOJI, true),
+            hideSuggestionBar = prefs.getBoolean(KEY_HIDE_SUGGESTIONS, false),
+            hideBanglaModeKey = prefs.getBoolean(KEY_HIDE_BANGLA_MODE, false),
+            hideStylesKey = prefs.getBoolean(KEY_HIDE_STYLES, false),
+            hideVoiceKey = prefs.getBoolean(KEY_HIDE_VOICE, false),
+            hideEmojiKey = prefs.getBoolean(KEY_HIDE_EMOJI_KEY, false),
+            hideLanguageKey = prefs.getBoolean(KEY_HIDE_LANG_KEY, false),
+            hidePeriodKey = prefs.getBoolean(KEY_HIDE_PERIOD_KEY, false),
+            hideNumberRow = prefs.getBoolean(KEY_HIDE_NUMBER_ROW, false),
+            hideKeyHints = prefs.getBoolean(KEY_HIDE_KEY_HINTS, false),
+            hideKeyboardDismissKey = prefs.getBoolean(KEY_HIDE_DISMISS_KEY, false),
+            hideLongPressKeys = prefs.getBoolean(KEY_HIDE_LONG_PRESS, false)
+        )
+    }
+
+    private fun loadBackgroundConfigFromPrefs(): KeyboardBackgroundConfig {
+        val rawPath = prefs.getString(KEY_BG_IMAGE_PATH, null)
+        val validPath = rawPath?.takeIf { java.io.File(it).exists() }
+        return KeyboardBackgroundConfig(
+            imagePath = validPath,
+            overlayAlpha = prefs.getFloat(KEY_BG_OVERLAY_ALPHA, 0.45f).coerceIn(0f, 0.88f),
+            keyBgAlpha = prefs.getFloat(KEY_BG_KEY_ALPHA, 0.78f).coerceIn(0.25f, 1f)
+        )
+    }
+
+    private fun loadDictionaryFromPrefs(): List<DictionaryEntry> {
+        val raw = prefs.getString(KEY_DICTIONARY_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        DictionaryEntry(
+                            id = obj.optString("id"),
+                            userId = obj.optString("userId"),
+                            word = obj.optString("word"),
+                            shortcut = obj.optString("shortcut"),
+                            language = obj.optString("language", WordLanguage.BN.name),
+                            frequency = obj.optLong("frequency", 1L),
+                            emojiHint = obj.optString("emojiHint")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun loadCustomThemesFromPrefs(): List<CustomTheme> {
+        val raw = prefs.getString(KEY_THEMES_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        CustomTheme(
+                            id = obj.optString("id"),
+                            userId = obj.optString("userId"),
+                            name = obj.optString("name"),
+                            primaryHex = obj.optString("primaryHex", "#3B82F6"),
+                            surfaceHex = obj.optString("surfaceHex", "#0F172A"),
+                            keyBgHex = obj.optString("keyBgHex", "#1E293B"),
+                            keyTextHex = obj.optString("keyTextHex", "#F8FAFC"),
+                            accentHex = obj.optString("accentHex", "#10B981"),
+                            keyStyle = obj.optString("keyStyle", KeyStyle.ROUNDED.name)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "bornokey_ime_cache"
+        private const val KEY_THEME_ID = "theme_id"
+        private const val KEY_PRIMARY_HEX = "primary_hex"
+        private const val KEY_SURFACE_HEX = "surface_hex"
+        private const val KEY_KEY_BG_HEX = "key_bg_hex"
+        private const val KEY_KEY_TEXT_HEX = "key_text_hex"
+        private const val KEY_BANGLA_MODE = "bangla_mode"
+        private const val KEY_AUTO_CORRECT = "auto_correct"
+        private const val KEY_EMOJI_SUGGEST = "emoji_suggest"
+        private const val KEY_VOICE_TYPING = "voice_typing"
+        private const val KEY_HAPTIC = "haptic"
+        private const val KEY_CORNER_RADIUS = "corner_radius"
+        private const val KEY_DICTIONARY_JSON = "dictionary_json"
+        private const val KEY_THEMES_JSON = "themes_json"
+        private const val KEY_ACTIVE_LANGUAGE = "active_language"
+        private const val KEY_TEXT_STYLE_ID = "text_style_id"
+        private const val KEY_LAST_SYNC = "last_sync"
+        private const val KEY_STARTER_SEEDED = "starter_seeded"
+        private const val KEY_QUICK_EMOJI_HIDDEN_MIGRATED = "quick_emoji_hidden_v2"
+        private const val KEY_HIDE_QUICK_EMOJI = "hide_quick_emoji"
+        private const val KEY_HIDE_SUGGESTIONS = "hide_suggestions"
+        private const val KEY_HIDE_BANGLA_MODE = "hide_bangla_mode"
+        private const val KEY_HIDE_STYLES = "hide_styles_key"
+        private const val KEY_HIDE_VOICE = "hide_voice_key"
+        private const val KEY_HIDE_EMOJI_KEY = "hide_emoji_key"
+        private const val KEY_HIDE_LANG_KEY = "hide_lang_key"
+        private const val KEY_HIDE_PERIOD_KEY = "hide_period_key"
+        private const val KEY_HIDE_NUMBER_ROW = "hide_number_row"
+        private const val KEY_HIDE_KEY_HINTS = "hide_key_hints"
+        private const val KEY_HIDE_DISMISS_KEY = "hide_dismiss_key"
+        private const val KEY_HIDE_LONG_PRESS = "hide_long_press"
+        private const val KEY_BG_IMAGE_PATH = "bg_image_path"
+        private const val KEY_BG_OVERLAY_ALPHA = "bg_overlay_alpha"
+        private const val KEY_BG_KEY_ALPHA = "bg_key_alpha"
+
+        @Volatile
+        private var instance: KeyboardLocalCache? = null
+
+        fun get(context: Context): KeyboardLocalCache {
+            return instance ?: synchronized(this) {
+                instance ?: KeyboardLocalCache(context).also { instance = it }
+            }
+        }
+    }
+}

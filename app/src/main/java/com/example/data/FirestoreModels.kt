@@ -1,0 +1,232 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import androidx.compose.ui.graphics.Color
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class WordLanguage { EN, BN }
+
+enum class BanglaMode(val label: String, val subtitle: String) {
+    AVRO("Avro Phonetic", "Type English letters to get Bangla (e.g. ami -> আমি)"),
+    BIJOY("Bijoy Unicode", "Modern Bijoy layout: consonant then vowel sign (ক + ি = কি)"),
+    BIJOY_CLASSIC("বিজয় Classic", "Traditional Bijoy order: ি/ে/ৈ before consonant, link (্), & post-reph (র্)")
+}
+
+enum class KeyStyle(val label: String, val cornerDp: Int) {
+    ROUNDED("Soft Rounded", 10),
+    PILL("Modern Pill", 18),
+    SHARP("Crisp Edge", 4),
+    GLASS("Translucent", 12)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class DictionaryEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val word: String = "",
+    val shortcut: String = "",
+    val language: String = WordLanguage.BN.name,
+    val frequency: Long = 1L,
+    val emojiHint: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun safeLanguage(): WordLanguage =
+        enumValues<WordLanguage>().firstOrNull { it.name == language } ?: WordLanguage.BN
+}
+
+@Keep
+@IgnoreExtraProperties
+data class KeyboardSettings(
+    val userId: String = "",
+    val themeId: String = "bengal_indigo",
+    val customPrimaryHex: String = "#3B82F6",
+    val customSurfaceHex: String = "#0F172A",
+    val customKeyBgHex: String = "#1E293B",
+    val customKeyTextHex: String = "#F8FAFC",
+    val banglaMode: String = BanglaMode.AVRO.name,
+    val autoCorrectEnabled: Boolean = true,
+    val emojiSuggestionsEnabled: Boolean = false,
+    val voiceTypingEnabled: Boolean = true,
+    val hapticEnabled: Boolean = true,
+    val keyCornerRadiusDp: Long = 10L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun safeBanglaMode(): BanglaMode =
+        enumValues<BanglaMode>().firstOrNull { it.name == banglaMode } ?: BanglaMode.AVRO
+}
+
+data class KeyboardHideConfig(
+    val hideQuickEmojiBar: Boolean = true,
+    val hideSuggestionBar: Boolean = false,
+    val hideBanglaModeKey: Boolean = false,
+    val hideStylesKey: Boolean = false,
+    val hideVoiceKey: Boolean = false,
+    val hideEmojiKey: Boolean = false,
+    val hideLanguageKey: Boolean = false,
+    val hidePeriodKey: Boolean = false,
+    val hideNumberRow: Boolean = false,
+    val hideKeyHints: Boolean = false,
+    val hideKeyboardDismissKey: Boolean = false,
+    val hideLongPressKeys: Boolean = false
+)
+
+data class KeyboardBackgroundConfig(
+    val imagePath: String? = null,
+    val overlayAlpha: Float = 0.45f,
+    val keyBgAlpha: Float = 0.78f
+) {
+    val hasCustomImage: Boolean get() = !imagePath.isNullOrBlank()
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CustomTheme(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val primaryHex: String = "#3B82F6",
+    val surfaceHex: String = "#0F172A",
+    val keyBgHex: String = "#1E293B",
+    val keyTextHex: String = "#F8FAFC",
+    val accentHex: String = "#10B981",
+    val keyStyle: String = KeyStyle.ROUNDED.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun safeKeyStyle(): KeyStyle =
+        enumValues<KeyStyle>().firstOrNull { it.name == keyStyle } ?: KeyStyle.ROUNDED
+}
+
+data class KeyboardThemePalette(
+    val id: String,
+    val name: String,
+    val surfaceHex: String,
+    val keyBgHex: String,
+    val specialKeyBgHex: String,
+    val keyTextHex: String,
+    val primaryHex: String,
+    val accentHex: String,
+    val cornerRadiusDp: Int = 10,
+    val isLight: Boolean = false,
+    val keyBgAlpha: Float = 1f
+) {
+    val surfaceColor: Color get() = parseHexColor(surfaceHex, Color(0xFF0F172A))
+    val keyBgColor: Color get() = parseHexColor(keyBgHex, Color(0xFF1E293B)).copy(alpha = keyBgAlpha.coerceIn(0.25f, 1f))
+    val specialKeyBgColor: Color get() = parseHexColor(specialKeyBgHex, Color(0xFF283548)).copy(alpha = keyBgAlpha.coerceIn(0.25f, 1f))
+    val keyTextColor: Color get() = parseHexColor(keyTextHex, Color(0xFFF8FAFC))
+    val primaryColor: Color get() = parseHexColor(primaryHex, Color(0xFF3B82F6))
+    val accentColor: Color get() = parseHexColor(accentHex, Color(0xFF10B981))
+}
+
+fun parseHexColor(hex: String, fallback: Color): Color {
+    return try {
+        val cleaned = hex.trim()
+        if (!cleaned.startsWith("#")) return fallback
+        Color(android.graphics.Color.parseColor(cleaned))
+    } catch (_: Exception) {
+        fallback
+    }
+}
+
+object PresetKeyboardThemes {
+    val presets: List<KeyboardThemePalette> = listOf(
+        KeyboardThemePalette(
+            id = "bengal_indigo",
+            name = "Bengal Indigo",
+            surfaceHex = "#0F172A",
+            keyBgHex = "#1E293B",
+            specialKeyBgHex = "#2A3852",
+            keyTextHex = "#F8FAFC",
+            primaryHex = "#3B82F6",
+            accentHex = "#22D3EE",
+            cornerRadiusDp = 10,
+            isLight = false
+        ),
+        KeyboardThemePalette(
+            id = "sundarban_emerald",
+            name = "Sundarban",
+            surfaceHex = "#062019",
+            keyBgHex = "#0F342A",
+            specialKeyBgHex = "#17483B",
+            keyTextHex = "#ECFDF5",
+            primaryHex = "#10B981",
+            accentHex = "#34D399",
+            cornerRadiusDp = 12,
+            isLight = false
+        ),
+        KeyboardThemePalette(
+            id = "padma_terracotta",
+            name = "Terracotta",
+            surfaceHex = "#F5ECE4",
+            keyBgHex = "#FFFFFF",
+            specialKeyBgHex = "#E7D8CB",
+            keyTextHex = "#292524",
+            primaryHex = "#C2410C",
+            accentHex = "#EA580C",
+            cornerRadiusDp = 10,
+            isLight = true
+        ),
+        KeyboardThemePalette(
+            id = "midnight_amoled",
+            name = "AMOLED Onyx",
+            surfaceHex = "#000000",
+            keyBgHex = "#17171A",
+            specialKeyBgHex = "#232329",
+            keyTextHex = "#F4F4F5",
+            primaryHex = "#06B6D4",
+            accentHex = "#38BDF8",
+            cornerRadiusDp = 8,
+            isLight = false
+        ),
+        KeyboardThemePalette(
+            id = "dhaka_sakura",
+            name = "Lotus Blush",
+            surfaceHex = "#FCEBF0",
+            keyBgHex = "#FFFFFF",
+            specialKeyBgHex = "#F5D0DB",
+            keyTextHex = "#3F1D2B",
+            primaryHex = "#E11D48",
+            accentHex = "#FB7185",
+            cornerRadiusDp = 16,
+            isLight = true
+        )
+    )
+
+    fun resolvePalette(settings: KeyboardSettings, customThemes: List<CustomTheme> = emptyList()): KeyboardThemePalette {
+        presets.firstOrNull { it.id == settings.themeId }?.let { preset ->
+            return preset.copy(cornerRadiusDp = settings.keyCornerRadiusDp.toInt().coerceIn(2, 22))
+        }
+        customThemes.firstOrNull { it.id == settings.themeId }?.let { custom ->
+            return KeyboardThemePalette(
+                id = custom.id,
+                name = custom.name,
+                surfaceHex = custom.surfaceHex,
+                keyBgHex = custom.keyBgHex,
+                specialKeyBgHex = custom.accentHex,
+                keyTextHex = custom.keyTextHex,
+                primaryHex = custom.primaryHex,
+                accentHex = custom.accentHex,
+                cornerRadiusDp = custom.safeKeyStyle().cornerDp,
+                isLight = false
+            )
+        }
+        return KeyboardThemePalette(
+            id = "custom",
+            name = "Custom Studio",
+            surfaceHex = settings.customSurfaceHex,
+            keyBgHex = settings.customKeyBgHex,
+            specialKeyBgHex = settings.customSurfaceHex,
+            keyTextHex = settings.customKeyTextHex,
+            primaryHex = settings.customPrimaryHex,
+            accentHex = settings.customPrimaryHex,
+            cornerRadiusDp = settings.keyCornerRadiusDp.toInt().coerceIn(2, 22),
+            isLight = false
+        )
+    }
+}

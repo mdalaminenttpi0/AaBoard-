@@ -1,0 +1,8 @@
+{
+  "name": "AaBoard ",
+  "description": "Bilingual English \u0026 Bangla (Avro Phonetic \u0026 Bijoy) Android keyboard with custom themes, auto-correct, voice typing, emoji suggestions, and cloud dictionary sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

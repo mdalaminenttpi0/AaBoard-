@@ -1,0 +1,645 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.SettingsInputComponent
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.R
+import com.example.data.BanglaMode
+import com.example.data.CustomTheme
+import com.example.data.KeyboardSettings
+import com.example.data.PresetKeyboardThemes
+import com.example.data.WordLanguage
+import com.example.engine.TextStyleEngine
+import com.example.ime.BornoKeyboardView
+import com.example.ime.KeyboardController
+import com.example.ime.KeyboardPanelMode
+import com.example.ime.KeyboardTextTarget
+import com.example.ime.VoiceTypingManager
+import com.example.ime.VoiceTypingState
+import com.example.ui.BornoStudioViewModel
+import com.example.ui.theme.BanglaBodyFontFamily
+
+private data class ImeSetupStatus(
+    val isEnabled: Boolean,
+    val isSelected: Boolean
+)
+
+private fun readImeSetupStatus(context: Context): ImeSetupStatus {
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        ?: return ImeSetupStatus(isEnabled = false, isSelected = false)
+    val enabled = imm.enabledInputMethodList.any { it.packageName == context.packageName }
+    val defaultIme = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.DEFAULT_INPUT_METHOD
+    ).orEmpty()
+    val selected = defaultIme.startsWith("${context.packageName}/")
+    return ImeSetupStatus(isEnabled = enabled, isSelected = selected)
+}
+
+@Composable
+fun StudioSandboxScreen(
+    viewModel: BornoStudioViewModel,
+    settings: KeyboardSettings,
+    customThemes: List<CustomTheme>,
+    activeTextStyleId: String,
+    autoPromptMicPermission: Boolean,
+    onMicPromptHandled: () -> Unit,
+    onSaveWordClick: (word: String, language: WordLanguage) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var imeStatus by remember { mutableStateOf(readImeSetupStatus(context)) }
+    var hasMicPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPermission = granted
+    }
+
+    LaunchedEffect(autoPromptMicPermission) {
+        if (autoPromptMicPermission && !hasMicPermission) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            onMicPromptHandled()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                imeStatus = readImeSetupStatus(context)
+                hasMicPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var committedText by remember { mutableStateOf("") }
+    var composingText by remember { mutableStateOf("") }
+
+    val sandboxTarget = remember {
+        object : KeyboardTextTarget {
+            override fun setComposing(text: String) {
+                composingText = text
+            }
+
+            override fun commitText(text: String) {
+                committedText += text
+                composingText = ""
+            }
+
+            override fun finishComposing() {
+                committedText += composingText
+                composingText = ""
+            }
+
+            override fun deleteBeforeCursor(count: Int) {
+                if (composingText.isNotEmpty()) {
+                    composingText = composingText.dropLast(count.coerceAtMost(composingText.length))
+                } else if (committedText.isNotEmpty()) {
+                    committedText = committedText.dropLast(count.coerceAtMost(committedText.length))
+                }
+            }
+
+            override fun getCharBeforeCursor(): Char? {
+                return composingText.lastOrNull() ?: committedText.lastOrNull()
+            }
+
+            override fun performEnterAction() {
+                committedText += composingText + "\n"
+                composingText = ""
+            }
+        }
+    }
+
+    val controller = remember(viewModel) {
+        KeyboardController(
+            cache = viewModel.cache,
+            targetProvider = { sandboxTarget },
+            onSaveWordToCloud = { word, language ->
+                onSaveWordClick(word, language)
+            }
+        )
+    }
+
+    val voiceManager = remember(context) {
+        VoiceTypingManager(context.applicationContext) { recognized ->
+            controller.onVoiceResult(recognized)
+        }
+    }
+
+    DisposableEffect(voiceManager) {
+        onDispose { voiceManager.destroy() }
+    }
+
+    val dictState by viewModel.dictionaryState.collectAsState()
+    val hideConfig by viewModel.hideConfig.collectAsState()
+    val backgroundConfig by viewModel.backgroundConfig.collectAsState()
+    LaunchedEffect(settings, dictState, activeTextStyleId, hideConfig, backgroundConfig) {
+        controller.syncFromCache()
+    }
+
+    var isKeyboardVisible by remember { mutableStateOf(true) }
+    val keyboardState by controller.uiState.collectAsState()
+    val voiceState by voiceManager.state.collectAsState()
+    val palette = remember(settings, customThemes) {
+        PresetKeyboardThemes.resolvePalette(settings, customThemes)
+    }
+    val activeStyle = remember(keyboardState.activeTextStyleId) {
+        TextStyleEngine.findStyle(keyboardState.activeTextStyleId)
+    }
+    val sandboxFontFamily = activeStyle?.visualFont?.toFontFamily() ?: BanglaBodyFontFamily
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                ),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Keyboard,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.ime_status_title),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        val badgeColor = when {
+                            imeStatus.isSelected -> MaterialTheme.colorScheme.secondary
+                            imeStatus.isEnabled -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.tertiary
+                        }
+                        val badgeText = when {
+                            imeStatus.isSelected -> stringResource(R.string.ime_ready_badge)
+                            imeStatus.isEnabled -> stringResource(R.string.ime_enabled_badge)
+                            else -> stringResource(R.string.ime_disabled_badge)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(badgeColor.copy(alpha = 0.16f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                color = badgeColor,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                            },
+                            enabled = !imeStatus.isEnabled,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("enable_ime_button")
+                        ) {
+                            Icon(
+                                imageVector = if (imeStatus.isEnabled) Icons.Default.CheckCircle else Icons.Default.SettingsInputComponent,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (imeStatus.isEnabled) "Enabled" else stringResource(R.string.ime_enable_action),
+                                maxLines = 1
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                imm?.showInputMethodPicker()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("select_ime_button")
+                        ) {
+                            Text(
+                                text = if (imeStatus.isSelected) "Active" else stringResource(R.string.ime_select_action),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = keyboardState.activeLanguage == WordLanguage.EN,
+                    onClick = {
+                        if (keyboardState.activeLanguage != WordLanguage.EN) {
+                            controller.toggleLanguage()
+                        }
+                    },
+                    label = { Text("English") },
+                    modifier = Modifier.testTag("sandbox_lang_en")
+                )
+                FilterChip(
+                    selected = keyboardState.activeLanguage == WordLanguage.BN &&
+                        keyboardState.banglaMode == BanglaMode.AVRO,
+                    onClick = {
+                        viewModel.setBanglaMode(BanglaMode.AVRO)
+                        controller.selectBanglaMode(BanglaMode.AVRO)
+                    },
+                    label = { Text("বাংলা Avro", fontFamily = BanglaBodyFontFamily) },
+                    modifier = Modifier.testTag("sandbox_lang_avro")
+                )
+                FilterChip(
+                    selected = keyboardState.activeLanguage == WordLanguage.BN &&
+                        keyboardState.banglaMode == BanglaMode.BIJOY,
+                    onClick = {
+                        viewModel.setBanglaMode(BanglaMode.BIJOY)
+                        controller.selectBanglaMode(BanglaMode.BIJOY)
+                    },
+                    label = { Text("বিজয় Unicode", fontFamily = BanglaBodyFontFamily) },
+                    modifier = Modifier.testTag("sandbox_lang_bijoy")
+                )
+                FilterChip(
+                    selected = keyboardState.activeLanguage == WordLanguage.BN &&
+                        keyboardState.banglaMode == BanglaMode.BIJOY_CLASSIC,
+                    onClick = {
+                        viewModel.setBanglaMode(BanglaMode.BIJOY_CLASSIC)
+                        controller.selectBanglaMode(BanglaMode.BIJOY_CLASSIC)
+                    },
+                    label = { Text("বিজয় Classic", fontFamily = BanglaBodyFontFamily) },
+                    modifier = Modifier.testTag("sandbox_lang_bijoy_classic")
+                )
+            }
+
+            if (!hasMicPermission) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.voice_mic_permission_needed),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary
+                            ),
+                            modifier = Modifier.testTag("grant_mic_permission_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.voice_grant_mic),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                        RoundedCornerShape(20.dp)
+                    )
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = stringResource(R.string.sandbox_title),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            SuggestionChip(
+                                onClick = {
+                                    controller.setPanelMode(
+                                        if (keyboardState.panelMode == KeyboardPanelMode.STYLES) {
+                                            KeyboardPanelMode.ALPHA
+                                        } else {
+                                            KeyboardPanelMode.STYLES
+                                        }
+                                    )
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = "Choose font style",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = activeStyle?.name ?: "Style: Normal",
+                                        fontFamily = BanglaBodyFontFamily,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val lastWord = (composingText.ifBlank {
+                                committedText.trim().split(Regex("\\s+")).lastOrNull().orEmpty()
+                            }).trim()
+                            if (lastWord.isNotEmpty()) {
+                                SuggestionChip(
+                                    onClick = { onSaveWordClick(lastWord, keyboardState.activeLanguage) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Default.BookmarkAdd,
+                                            contentDescription = "Save word",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "Save",
+                                            fontFamily = BanglaBodyFontFamily,
+                                            maxLines = 1
+                                        )
+                                    }
+                                )
+                            }
+                            if (committedText.isNotEmpty() || composingText.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        committedText = ""
+                                        composingText = ""
+                                        controller.resetSession()
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Clear,
+                                        contentDescription = "Clear sandbox text"
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(104.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .padding(12.dp)
+                            .testTag("sandbox_output_box")
+                    ) {
+                        if (committedText.isEmpty() && composingText.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.sandbox_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            val displayAnnotated = buildAnnotatedString {
+                                append(committedText)
+                                if (composingText.isNotEmpty()) {
+                                    withStyle(
+                                        SpanStyle(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                            textDecoration = TextDecoration.Underline
+                                        )
+                                    ) {
+                                        append(composingText)
+                                    }
+                                }
+                            }
+                            Text(
+                                text = displayAnnotated,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontFamily = sandboxFontFamily,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        if (keyboardState.composingRaw.isNotEmpty() &&
+                            keyboardState.activeLanguage == WordLanguage.BN &&
+                            keyboardState.banglaMode == BanglaMode.AVRO
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "${keyboardState.composingRaw} → ${keyboardState.composingDisplay}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontFamily = sandboxFontFamily
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isKeyboardVisible) {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = palette.surfaceColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(
+                            1.dp,
+                            palette.primaryColor.copy(alpha = 0.35f),
+                            RoundedCornerShape(20.dp)
+                        )
+                ) {
+                    BornoKeyboardView(
+                        uiState = keyboardState,
+                        voiceState = voiceState,
+                        palette = palette,
+                        controller = controller,
+                        onVoiceTap = {
+                            if (!hasMicPermission) {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else if (voiceState is VoiceTypingState.Listening) {
+                                voiceManager.stopListening()
+                            } else if (voiceState is VoiceTypingState.Error || voiceState is VoiceTypingState.PermissionRequired) {
+                                voiceManager.dismissError()
+                            } else {
+                                voiceManager.startListening(keyboardState.activeLanguage)
+                            }
+                        },
+                        onRequestMicPermissionClick = {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        onHideKeyboardClick = {
+                            isKeyboardVisible = false
+                        }
+                    )
+                }
+            } else {
+                OutlinedButton(
+                    onClick = { isKeyboardVisible = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("show_sandbox_keyboard_button")
+                ) {
+                    Icon(Icons.Default.Keyboard, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Show AaBoard Keyboard")
+                }
+            }
+        }
+    }
+}
