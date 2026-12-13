@@ -1,7 +1,10 @@
 package com.example.ime
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -60,6 +63,10 @@ class BornoInputMethodService : InputMethodService(),
     private lateinit var controller: KeyboardController
     private lateinit var voiceManager: VoiceTypingManager
     private var syncRepo: BornoSyncRepository? = null
+    private var clipboardManager: ClipboardManager? = null
+    private val clipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
+        captureLatestClip()
+    }
 
     private val imeTextTarget = object : KeyboardTextTarget {
         private val ic: InputConnection?
@@ -83,6 +90,20 @@ class BornoInputMethodService : InputMethodService(),
 
         override fun getCharBeforeCursor(): Char? {
             return ic?.getTextBeforeCursor(1, 0)?.firstOrNull()
+        }
+
+        override fun getTextBeforeCursor(count: Int): String {
+            return ic?.getTextBeforeCursor(count, 0)?.toString().orEmpty()
+        }
+
+        override fun moveCursor(delta: Int) {
+            val conn = ic ?: return
+            val keyCode = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+            val steps = kotlin.math.abs(delta).coerceAtMost(12)
+            repeat(steps) {
+                conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            }
         }
 
         override fun performEnterAction() {
@@ -119,6 +140,10 @@ class BornoInputMethodService : InputMethodService(),
         voiceManager = VoiceTypingManager(applicationContext) { recognized ->
             controller.onVoiceResult(recognized)
         }
+
+        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipChangedListener)
+        captureLatestClip()
     }
 
     override fun onCreateInputView(): View {
@@ -140,7 +165,9 @@ class BornoInputMethodService : InputMethodService(),
                 val cachedSettings by cache.settings.collectAsState()
                 val cachedCustomThemes by cache.customThemes.collectAsState()
                 val cachedBackground by cache.backgroundConfig.collectAsState()
-                LaunchedEffect(cachedSettings, cachedBackground) {
+                val cachedErgonomics by cache.ergonomicsConfig.collectAsState()
+                val cachedClipboard by cache.clipboardHistory.collectAsState()
+                LaunchedEffect(cachedSettings, cachedBackground, cachedErgonomics, cachedClipboard) {
                     controller.syncFromCache()
                 }
                 val palette = PresetKeyboardThemes.resolvePalette(cachedSettings, cachedCustomThemes)
@@ -191,12 +218,26 @@ class BornoInputMethodService : InputMethodService(),
     }
 
     override fun onDestroy() {
+        clipboardManager?.removePrimaryClipChangedListener(clipChangedListener)
         voiceManager.destroy()
         serviceScope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         viewModelStore.clear()
         super.onDestroy()
+    }
+
+    private fun captureLatestClip() {
+        try {
+            val clip = clipboardManager?.primaryClip ?: return
+            if (clip.itemCount > 0) {
+                val text = clip.getItemAt(0).coerceToText(this)?.toString().orEmpty()
+                if (text.isNotBlank()) {
+                    cache.addClipboardText(text)
+                }
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun saveLearnedWord(word: String, language: WordLanguage) {

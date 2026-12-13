@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,7 +55,9 @@ import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.BanglaMode
+import com.example.data.KeyboardHeightPreset
 import com.example.data.KeyboardSettings
+import com.example.data.OneHandedMode
 import com.example.ui.BornoStudioViewModel
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOut
@@ -71,6 +75,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val hideConfig by viewModel.hideConfig.collectAsState()
+    val ergonomicsConfig by viewModel.ergonomicsConfig.collectAsState()
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -198,6 +203,93 @@ fun SettingsScreen(
                             viewModel.updateSettings { it.copy(keyCornerRadiusDp = dp) }
                         },
                         valueRange = 2f..22f
+                    )
+                }
+            }
+
+            // Upgraded Ergonomics & Pro Features
+            Text("Keyboard Size & Pro Typing", style = MaterialTheme.typography.titleMedium)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Keyboard Height", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        KeyboardHeightPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = ergonomicsConfig.heightPreset == preset,
+                                onClick = {
+                                    viewModel.updateErgonomicsConfig { it.copy(heightPreset = preset) }
+                                },
+                                label = { Text(preset.label) },
+                                modifier = Modifier.testTag("height_preset_${preset.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    Text("One-Handed Layout", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OneHandedMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = ergonomicsConfig.oneHandedMode == mode,
+                                onClick = {
+                                    viewModel.updateErgonomicsConfig { it.copy(oneHandedMode = mode) }
+                                },
+                                label = { Text(mode.label) },
+                                modifier = Modifier.testTag("one_handed_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    SettingToggleRow(
+                        title = "3D Tactile Keycaps",
+                        subtitle = "Sculpted 3D keycaps with depth skirt, bevel highlight, and press travel",
+                        checked = ergonomicsConfig.tactile3dKeysEnabled,
+                        tag = "toggle_3d_keys",
+                        onCheckedChange = { checked ->
+                            viewModel.updateErgonomicsConfig { it.copy(tactile3dKeysEnabled = checked) }
+                        }
+                    )
+                    SettingToggleRow(
+                        title = "Key Press Preview Popup",
+                        subtitle = "Show floating magnified character bubble above pressed keys",
+                        checked = ergonomicsConfig.keyPreviewPopupEnabled,
+                        tag = "toggle_key_preview",
+                        onCheckedChange = { checked ->
+                            viewModel.updateErgonomicsConfig { it.copy(keyPreviewPopupEnabled = checked) }
+                        }
+                    )
+                    SettingToggleRow(
+                        title = "Spacebar Cursor Glide",
+                        subtitle = "Swipe left or right across the spacebar to move the cursor",
+                        checked = ergonomicsConfig.spacebarCursorGlideEnabled,
+                        tag = "toggle_space_glide",
+                        onCheckedChange = { checked ->
+                            viewModel.updateErgonomicsConfig { it.copy(spacebarCursorGlideEnabled = checked) }
+                        }
+                    )
+                    SettingToggleRow(
+                        title = "Double-Space Period / Dari",
+                        subtitle = "Tap Space twice after a word to insert । (Bangla) or . (English)",
+                        checked = ergonomicsConfig.doubleSpacePunctuationEnabled,
+                        tag = "toggle_double_space",
+                        onCheckedChange = { checked ->
+                            viewModel.updateErgonomicsConfig { it.copy(doubleSpacePunctuationEnabled = checked) }
+                        }
                     )
                 }
             }

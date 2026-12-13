@@ -55,4 +55,76 @@ object NumberHiddenKeys {
         val banglaDigit = asciiToBanglaDigit[ascii] ?: ascii.toString()
         return listOf(banglaDigit) + variantsByAsciiDigit[ascii].orEmpty()
     }
+
+    val banglaIndependentVowels: List<String> = listOf(
+        "অ", "আ", "ই", "ঈ", "উ", "ঊ", "ঋ", "এ", "ঐ", "ও", "ঔ"
+    )
+
+    private val bijoyGlyphVariants: Map<String, List<String>> = mapOf(
+        "া" to listOf("আ", "অ", "৳"),
+        "অ" to listOf("আ", "অ", "ই", "ঈ", "উ", "ঊ", "ঋ", "এ", "ঐ", "ও", "ঔ"),
+        "ি" to listOf("ই", "ঈ", "ঃ"),
+        "ী" to listOf("ঈ", "ই"),
+        "ু" to listOf("উ", "ঊ", "ঁ"),
+        "ূ" to listOf("ঊ", "উ"),
+        "ৃ" to listOf("ঋ", "ৎ"),
+        "ে" to listOf("এ", "ঐ"),
+        "ৈ" to listOf("ঐ", "এ"),
+        "ো" to listOf("ও", "ঔ"),
+        "ৌ" to listOf("ঔ", "ও"),
+        "্" to listOf("আ", "অ", "ই", "উ", "এ", "ও", "ৎ", "ঃ", "ঁ", "৳")
+    )
+
+    private val bijoyGlyphHints: Map<String, String> = mapOf(
+        "া" to "আ",
+        "অ" to "আ",
+        "ি" to "ই",
+        "ী" to "ঈ",
+        "ু" to "উ",
+        "ূ" to "ঊ",
+        "ৃ" to "ঋ",
+        "ে" to "এ",
+        "ৈ" to "ঐ",
+        "ো" to "ও",
+        "ৌ" to "ঔ"
+    )
+
+    fun bijoyHiddenOptionsForGlyph(glyph: String): List<String> =
+        bijoyGlyphVariants[glyph].orEmpty()
+
+    fun bijoyHintForGlyph(glyph: String): String? =
+        bijoyGlyphHints[glyph]
+
+    private val avroSecondaryOptions: Map<Char, List<String>> = mapOf(
+        'a' to listOf("আ", "া", "অ", "ৎ", "@"),
+        's' to listOf("স", "শ", "ষ", "ঃ", "#"),
+        'd' to listOf("দ", "ড", "ধ", "ঢ", "ঁ", "$"),
+        'f' to listOf("ফ", "৳", "%"),
+        'g' to listOf("গ", "ঘ", "&"),
+        'h' to listOf("হ", "ঃ", "-"),
+        'j' to listOf("জ", "ঝ", "ঞ", "+"),
+        'k' to listOf("ক", "খ", "ক্ষ", "("),
+        'l' to listOf("ল", ")"),
+        'z' to listOf("য", "য়", "্য", "*"),
+        'x' to listOf("ক্স", "\""),
+        'c' to listOf("চ", "ছ", "'"),
+        'v' to listOf("ভ", ":"),
+        'b' to listOf("ব", "ভ", ";"),
+        'n' to listOf("ন", "ণ", "ঙ", "ং", "!"),
+        'm' to listOf("ম", "?")
+    )
+
+    fun avroHiddenOptionsForChar(ch: Char): List<String> {
+        val lower = ch.lowercaseChar()
+        avroSecondaryOptions[lower]?.let { return it }
+        return when (lower) {
+            'e' -> listOf("৩", "এ", "ঐ", "ে", "ৈ")
+            'i' -> listOf("৮", "ই", "ঈ", "ি", "ী")
+            'o' -> listOf("৯", "অ", "ও", "ঔ", "ো", "ৌ")
+            'u' -> listOf("৭", "উ", "ঊ", "ু", "ূ")
+            'r' -> listOf("৪", "র", "ড়", "ঢ়", "ঋ", "ৃ")
+            't' -> listOf("৫", "ত", "ট", "থ", "ঠ", "ৎ")
+            else -> qwertyHiddenOptions(lower, useBanglaDigit = true)
+        }
+    }
 }

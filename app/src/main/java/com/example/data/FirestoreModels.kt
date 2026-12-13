@@ -84,6 +84,34 @@ data class KeyboardBackgroundConfig(
     val hasCustomImage: Boolean get() = !imagePath.isNullOrBlank()
 }
 
+enum class KeyboardHeightPreset(val label: String, val keyHeightDp: Int, val numberRowHeightDp: Int) {
+    COMPACT("Compact", 40, 30),
+    STANDARD("Standard", 46, 34),
+    TALL("Tall", 52, 38)
+}
+
+enum class OneHandedMode(val label: String) {
+    OFF("Full Width"),
+    LEFT("Left Hand"),
+    RIGHT("Right Hand")
+}
+
+data class KeyboardErgonomicsConfig(
+    val heightPreset: KeyboardHeightPreset = KeyboardHeightPreset.STANDARD,
+    val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
+    val keyPreviewPopupEnabled: Boolean = true,
+    val spacebarCursorGlideEnabled: Boolean = true,
+    val doubleSpacePunctuationEnabled: Boolean = true,
+    val tactile3dKeysEnabled: Boolean = true
+)
+
+data class ClipboardItem(
+    val id: String,
+    val text: String,
+    val isPinned: Boolean = false,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
 @Keep
 @IgnoreExtraProperties
 data class CustomTheme(

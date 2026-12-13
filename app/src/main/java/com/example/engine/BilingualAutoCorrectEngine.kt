@@ -98,7 +98,14 @@ object BilingualAutoCorrectEngine {
         "পরিবার" to "পরিবার",
         "স্বাগতম" to "স্বাগতম",
         "জন্মদিন" to "জন্মদিন",
-        "শুভেচ্ছা" to "শুভেচ্ছা"
+        "শুভেচ্ছা" to "শুভেচ্ছা",
+        "ইনশাল্লাহ" to "ইনশাআল্লাহ",
+        "মাশাল্লাহ" to "মাশাআল্লাহ",
+        "আলহামদুলিল্লাহ" to "আলহামদুলিল্লাহ",
+        "ভালোবাসি" to "ভালোবাসি",
+        "অভিনন্দন" to "অভিনন্দন",
+        "দয়া" to "দয়া",
+        "ক্ষমা" to "ক্ষমা"
     )
 
     private val englishCoreWords = listOf(
@@ -130,7 +137,9 @@ object BilingualAutoCorrectEngine {
         "চা", "পানি", "ভাত", "মাছ", "জন্মদিন", "শুভেচ্ছা", "ঈদ", "মোবারক",
         "নমস্কার", "আসসালামু", "আলাইকুম", "অনেক", "একটু", "এখন", "পরে", "আগে",
         "সাথে", "জন্য", "থেকে", "করে", "হয়েছে", "করছি", "যাচ্ছি", "দেখছি",
-        "শুনছি", "বলছি", "লিখছি", "পড়ছি", "জানি", "পারি", "চাই", "দরকার"
+        "শুনছি", "বলছি", "লিখছি", "পড়ছি", "জানি", "পারি", "চাই", "দরকার",
+        "ভালোবাসি", "অভিনন্দন", "শুভকামনা", "ইনশাআল্লাহ", "মাশাআল্লাহ", "আলহামদুলিল্লাহ",
+        "অনুগ্রহ", "দয়া", "ক্ষমা", "উপহার", "প্রিয়", "সাফল্য", "আনন্দ"
     )
 
     // Common next-word pairs for fluid bilingual typing
@@ -141,12 +150,16 @@ object BilingualAutoCorrectEngine {
         "good" to listOf("morning", "night", "luck"),
         "i" to listOf("am", "have", "will"),
         "i'm" to listOf("good", "on", "ready"),
+        "happy" to listOf("birthday", "new", "to"),
+        "see" to listOf("you", "soon", "tomorrow"),
         "কেমন" to listOf("আছেন", "আছো", "লাগছে"),
         "আমি" to listOf("ভালো", "এখন", "বাড়ি"),
         "ভালো" to listOf("আছি", "লাগছে", "মানুষ"),
         "শুভ" to listOf("সকাল", "রাত", "জন্মদিন"),
         "অনেক" to listOf("ধন্যবাদ", "ভালো", "সুন্দর"),
-        "ধন্যবাদ" to listOf("ভাই", "আপনাকে", "অনেক")
+        "ধন্যবাদ" to listOf("ভাই", "আপনাকে", "অনেক"),
+        "আসসালামু" to listOf("আলাইকুম", "আলাইকুম।", "ওয়ালাইকুম"),
+        "ঈদ" to listOf("মোবারক", "শুভেচ্ছা", "আনন্দ")
     )
 
     fun suggestEnglish(
@@ -335,6 +348,11 @@ object BilingualAutoCorrectEngine {
                     suggestions.add(WordSuggestion(text = fuzzyBn, isAutoCorrect = autoCorrectEnabled && !isAvro))
                 }
             }
+        }
+
+        // 8. Allow one-tap raw English/Roman fallback while typing in Avro mode
+        if (isAvro && rawInputToken.length >= 2 && seen.add(rawInputToken) && suggestions.size < 4) {
+            suggestions.add(WordSuggestion(text = rawInputToken))
         }
 
         return suggestions.take(4)

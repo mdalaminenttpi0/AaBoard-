@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.SettingsInputComponent
@@ -153,6 +156,7 @@ fun StudioSandboxScreen(
 
     var committedText by remember { mutableStateOf("") }
     var composingText by remember { mutableStateOf("") }
+    var cursorIndex by remember { mutableStateOf(0) }
 
     val sandboxTarget = remember {
         object : KeyboardTextTarget {
@@ -161,29 +165,55 @@ fun StudioSandboxScreen(
             }
 
             override fun commitText(text: String) {
-                committedText += text
+                val safeIdx = cursorIndex.coerceIn(0, committedText.length)
+                committedText = committedText.substring(0, safeIdx) + text + committedText.substring(safeIdx)
+                cursorIndex = safeIdx + text.length
                 composingText = ""
             }
 
             override fun finishComposing() {
-                committedText += composingText
-                composingText = ""
+                if (composingText.isNotEmpty()) {
+                    val safeIdx = cursorIndex.coerceIn(0, committedText.length)
+                    committedText = committedText.substring(0, safeIdx) + composingText + committedText.substring(safeIdx)
+                    cursorIndex = safeIdx + composingText.length
+                    composingText = ""
+                }
             }
 
             override fun deleteBeforeCursor(count: Int) {
                 if (composingText.isNotEmpty()) {
                     composingText = composingText.dropLast(count.coerceAtMost(composingText.length))
-                } else if (committedText.isNotEmpty()) {
-                    committedText = committedText.dropLast(count.coerceAtMost(committedText.length))
+                } else {
+                    val safeIdx = cursorIndex.coerceIn(0, committedText.length)
+                    if (safeIdx > 0) {
+                        val removeCount = count.coerceAtMost(safeIdx)
+                        committedText = committedText.removeRange(safeIdx - removeCount, safeIdx)
+                        cursorIndex = safeIdx - removeCount
+                    }
                 }
             }
 
             override fun getCharBeforeCursor(): Char? {
-                return composingText.lastOrNull() ?: committedText.lastOrNull()
+                val safeIdx = cursorIndex.coerceIn(0, committedText.length)
+                return composingText.lastOrNull() ?: committedText.getOrNull(safeIdx - 1)
+            }
+
+            override fun getTextBeforeCursor(count: Int): String {
+                val safeIdx = cursorIndex.coerceIn(0, committedText.length)
+                val prefix = committedText.substring(0, safeIdx) + composingText
+                return if (prefix.length <= count) prefix else prefix.takeLast(count)
+            }
+
+            override fun moveCursor(delta: Int) {
+                val safeIdx = cursorIndex.coerceIn(0, committedText.length)
+                cursorIndex = (safeIdx + delta).coerceIn(0, committedText.length)
             }
 
             override fun performEnterAction() {
-                committedText += composingText + "\n"
+                val safeIdx = cursorIndex.coerceIn(0, committedText.length)
+                val inserted = composingText + "\n"
+                committedText = committedText.substring(0, safeIdx) + inserted + committedText.substring(safeIdx)
+                cursorIndex = safeIdx + inserted.length
                 composingText = ""
             }
         }
@@ -212,7 +242,17 @@ fun StudioSandboxScreen(
     val dictState by viewModel.dictionaryState.collectAsState()
     val hideConfig by viewModel.hideConfig.collectAsState()
     val backgroundConfig by viewModel.backgroundConfig.collectAsState()
-    LaunchedEffect(settings, dictState, activeTextStyleId, hideConfig, backgroundConfig) {
+    val ergonomicsConfig by viewModel.ergonomicsConfig.collectAsState()
+    val clipboardHistory by viewModel.clipboardHistory.collectAsState()
+    LaunchedEffect(
+        settings,
+        dictState,
+        activeTextStyleId,
+        hideConfig,
+        backgroundConfig,
+        ergonomicsConfig,
+        clipboardHistory
+    ) {
         controller.syncFromCache()
     }
 
@@ -512,8 +552,23 @@ fun StudioSandboxScreen(
                             if (committedText.isNotEmpty() || composingText.isNotEmpty()) {
                                 IconButton(
                                     onClick = {
+                                        val full = committedText + composingText
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("AaBoard", full))
+                                        viewModel.addClipboardText(full)
+                                    },
+                                    modifier = Modifier.testTag("sandbox_copy_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy sandbox text to clipboard"
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
                                         committedText = ""
                                         composingText = ""
+                                        cursorIndex = 0
                                         controller.resetSession()
                                     }
                                 ) {
@@ -544,8 +599,11 @@ fun StudioSandboxScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
+                            val safeIdx = cursorIndex.coerceIn(0, committedText.length)
+                            val beforeCursor = committedText.substring(0, safeIdx)
+                            val afterCursor = committedText.substring(safeIdx)
                             val displayAnnotated = buildAnnotatedString {
-                                append(committedText)
+                                append(beforeCursor)
                                 if (composingText.isNotEmpty()) {
                                     withStyle(
                                         SpanStyle(
@@ -557,6 +615,15 @@ fun StudioSandboxScreen(
                                         append(composingText)
                                     }
                                 }
+                                withStyle(
+                                    SpanStyle(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                ) {
+                                    append("|")
+                                }
+                                append(afterCursor)
                             }
                             Text(
                                 text = displayAnnotated,

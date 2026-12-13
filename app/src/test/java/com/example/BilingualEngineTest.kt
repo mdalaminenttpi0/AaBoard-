@@ -1,10 +1,14 @@
 package com.example
 
+import com.example.data.ClipboardItem
 import com.example.data.DictionaryEntry
 import com.example.data.KeyboardBackgroundConfig
+import com.example.data.KeyboardErgonomicsConfig
+import com.example.data.KeyboardHeightPreset
 import com.example.data.KeyboardHideConfig
 import com.example.data.KeyboardSettings
 import com.example.data.KeyboardThemePalette
+import com.example.data.OneHandedMode
 import com.example.data.WordLanguage
 import com.example.engine.AvroPhoneticEngine
 import com.example.engine.BijoyLayoutEngine
@@ -196,5 +200,36 @@ class BilingualEngineTest {
         )
         assertEquals(0.6f, palette.keyBgColor.alpha, 0.01f)
         assertEquals(0.6f, palette.specialKeyBgColor.alpha, 0.01f)
+    }
+
+    @Test
+    fun upgradedErgonomicsAndAvroEscape_workAsExpected() {
+        val ergo = KeyboardErgonomicsConfig()
+        assertEquals(KeyboardHeightPreset.STANDARD, ergo.heightPreset)
+        assertEquals(OneHandedMode.OFF, ergo.oneHandedMode)
+        assertTrue(ergo.keyPreviewPopupEnabled)
+        assertTrue(ergo.spacebarCursorGlideEnabled)
+        assertTrue(ergo.doubleSpacePunctuationEnabled)
+        assertTrue(ergo.tactile3dKeysEnabled)
+
+        assertTrue(NumberHiddenKeys.banglaIndependentVowels.contains("আ"))
+        assertEquals("আ", NumberHiddenKeys.bijoyHintForGlyph("া"))
+        assertTrue(NumberHiddenKeys.bijoyHiddenOptionsForGlyph("া").contains("আ"))
+        assertTrue(NumberHiddenKeys.bijoyHiddenOptionsForGlyph("অ").contains("আ"))
+        assertTrue(NumberHiddenKeys.avroHiddenOptionsForChar('a').contains("আ"))
+
+        val avroSuggestions = BilingualAutoCorrectEngine.suggestBangla(
+            rawInputToken = "android",
+            transliteratedToken = "আন্দ্রোইদ",
+            previousWord = null,
+            cloudEntries = emptyList(),
+            isAvro = true,
+            autoCorrectEnabled = true
+        )
+        assertTrue(avroSuggestions.any { it.text == "android" })
+
+        val clip = ClipboardItem(id = "c1", text = "ধন্যবাদ", isPinned = true)
+        assertEquals("ধন্যবাদ", clip.text)
+        assertTrue(clip.isPinned)
     }
 }

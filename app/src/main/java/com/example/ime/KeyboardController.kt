@@ -1,11 +1,14 @@
 package com.example.ime
 
 import com.example.data.BanglaMode
+import com.example.data.ClipboardItem
 import com.example.data.DictionaryEntry
 import com.example.data.KeyboardBackgroundConfig
+import com.example.data.KeyboardErgonomicsConfig
 import com.example.data.KeyboardHideConfig
 import com.example.data.KeyboardLocalCache
 import com.example.data.KeyboardSettings
+import com.example.data.OneHandedMode
 import com.example.data.WordLanguage
 import com.example.engine.AvroPhoneticEngine
 import com.example.engine.BijoyLayoutEngine
@@ -19,7 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 enum class ShiftState { OFF, ONCE, CAPS }
-enum class KeyboardPanelMode { ALPHA, SYMBOLS, EMOJI, STYLES, HIDE_KEYS }
+enum class KeyboardPanelMode { ALPHA, SYMBOLS, EMOJI, STYLES, HIDE_KEYS, CLIPBOARD }
 
 interface KeyboardTextTarget {
     fun setComposing(text: String)
@@ -27,6 +30,8 @@ interface KeyboardTextTarget {
     fun finishComposing()
     fun deleteBeforeCursor(count: Int)
     fun getCharBeforeCursor(): Char?
+    fun getTextBeforeCursor(count: Int): String
+    fun moveCursor(delta: Int)
     fun performEnterAction()
 }
 
@@ -42,7 +47,9 @@ data class KeyboardUiState(
     val emojiSuggestions: List<String> = emptyList(),
     val settings: KeyboardSettings = KeyboardSettings(),
     val hideConfig: KeyboardHideConfig = KeyboardHideConfig(),
-    val backgroundConfig: KeyboardBackgroundConfig = KeyboardBackgroundConfig()
+    val backgroundConfig: KeyboardBackgroundConfig = KeyboardBackgroundConfig(),
+    val ergonomicsConfig: KeyboardErgonomicsConfig = KeyboardErgonomicsConfig(),
+    val clipboardItems: List<ClipboardItem> = emptyList()
 )
 
 /**
@@ -62,7 +69,9 @@ class KeyboardController(
             activeTextStyleId = cache.activeTextStyleId.value,
             settings = cache.settings.value,
             hideConfig = cache.hideConfig.value,
-            backgroundConfig = cache.backgroundConfig.value
+            backgroundConfig = cache.backgroundConfig.value,
+            ergonomicsConfig = cache.ergonomicsConfig.value,
+            clipboardItems = cache.clipboardHistory.value
         )
     )
     val uiState: StateFlow<KeyboardUiState> = _uiState.asStateFlow()
@@ -79,6 +88,8 @@ class KeyboardController(
         val settings = cache.settings.value
         val hideCfg = cache.hideConfig.value
         val bgCfg = cache.backgroundConfig.value
+        val ergoCfg = cache.ergonomicsConfig.value
+        val clips = cache.clipboardHistory.value
         _uiState.update {
             it.copy(
                 activeLanguage = cache.activeLanguage.value,
@@ -86,10 +97,54 @@ class KeyboardController(
                 activeTextStyleId = cache.activeTextStyleId.value,
                 settings = settings,
                 hideConfig = hideCfg,
-                backgroundConfig = bgCfg
+                backgroundConfig = bgCfg,
+                ergonomicsConfig = ergoCfg,
+                clipboardItems = clips
             )
         }
         refreshSuggestions()
+    }
+
+    fun updateErgonomicsConfig(transform: (KeyboardErgonomicsConfig) -> KeyboardErgonomicsConfig) {
+        val updated = transform(cache.ergonomicsConfig.value)
+        cache.updateErgonomicsConfig(updated)
+        _uiState.update { it.copy(ergonomicsConfig = updated) }
+    }
+
+    fun setOneHandedMode(mode: OneHandedMode) {
+        updateErgonomicsConfig { it.copy(oneHandedMode = mode) }
+    }
+
+    fun onClipboardItemPaste(item: ClipboardItem) {
+        val target = targetProvider() ?: return
+        commitCurrentComposingIfAny()
+        lastAutoCorrectedFrom = null
+        target.commitText(item.text)
+        previousWord = item.text.trim().split(Regex("\\s+")).lastOrNull()
+        refreshSuggestions()
+    }
+
+    fun toggleClipboardPin(itemId: String) {
+        cache.toggleClipboardPin(itemId)
+        _uiState.update { it.copy(clipboardItems = cache.clipboardHistory.value) }
+    }
+
+    fun deleteClipboardItem(itemId: String) {
+        cache.deleteClipboardItem(itemId)
+        _uiState.update { it.copy(clipboardItems = cache.clipboardHistory.value) }
+    }
+
+    fun clearUnpinnedClipboard() {
+        cache.clearUnpinnedClipboard()
+        _uiState.update { it.copy(clipboardItems = cache.clipboardHistory.value) }
+    }
+
+    fun onCursorGlide(steps: Int) {
+        if (steps == 0) return
+        val target = targetProvider() ?: return
+        commitCurrentComposingIfAny()
+        lastAutoCorrectedFrom = null
+        target.moveCursor(steps)
     }
 
     fun updateHideConfig(transform: (KeyboardHideConfig) -> KeyboardHideConfig) {
@@ -339,8 +394,34 @@ class KeyboardController(
         refreshSuggestions()
     }
 
+    fun onBanglaDirectGlyph(glyph: String) {
+        val state = _uiState.value
+        val isBijoy = state.activeLanguage == WordLanguage.BN &&
+            (state.banglaMode == BanglaMode.BIJOY || state.banglaMode == BanglaMode.BIJOY_CLASSIC)
+        if (isBijoy && glyph.any { it in '\u0980'..'\u09FF' }) {
+            onBijoyGlyph(glyph)
+        } else {
+            onSymbolTap(glyph)
+        }
+    }
+
     fun onSpace() {
         val target = targetProvider() ?: return
+        val state = _uiState.value
+        if (state.composingRaw.isEmpty() && state.ergonomicsConfig.doubleSpacePunctuationEnabled) {
+            val before = target.getTextBeforeCursor(3)
+            if (before.length >= 2 && before.last() == ' ') {
+                val prevNonSpace = before[before.length - 2]
+                if (!prevNonSpace.isWhitespace() && prevNonSpace !in listOf('.', '।', ',', '!', '?', ':', ';')) {
+                    val punct = if (state.activeLanguage == WordLanguage.BN) "। " else ". "
+                    target.deleteBeforeCursor(1)
+                    target.commitText(punct)
+                    previousWord = null
+                    refreshSuggestions()
+                    return
+                }
+            }
+        }
         commitWithPossibleAutoCorrect(target, trailingChar = " ")
     }
 

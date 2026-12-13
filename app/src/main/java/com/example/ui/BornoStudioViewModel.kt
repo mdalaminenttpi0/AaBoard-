@@ -7,11 +7,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.BanglaMode
 import com.example.data.BornoSyncRepository
+import com.example.data.ClipboardItem
 import com.example.data.CustomTheme
 import com.example.data.DictionaryEntry
 import com.example.data.KeyStyle
 import com.example.data.KeyboardBackgroundConfig
 import com.example.data.KeyboardBackgroundStorage
+import com.example.data.KeyboardErgonomicsConfig
 import com.example.data.KeyboardHideConfig
 import com.example.data.KeyboardLocalCache
 import com.example.data.KeyboardSettings
@@ -45,6 +47,8 @@ class BornoStudioViewModel(
     val activeTextStyleId: StateFlow<String> = cache.activeTextStyleId
     val hideConfig: StateFlow<KeyboardHideConfig> = cache.hideConfig
     val backgroundConfig: StateFlow<KeyboardBackgroundConfig> = cache.backgroundConfig
+    val ergonomicsConfig: StateFlow<KeyboardErgonomicsConfig> = cache.ergonomicsConfig
+    val clipboardHistory: StateFlow<List<ClipboardItem>> = cache.clipboardHistory
 
     val dictionaryState: StateFlow<UiState<List<DictionaryEntry>>> =
         if (currentUserId != null && repository != null) {
@@ -371,6 +375,15 @@ class BornoStudioViewModel(
     fun removeBackgroundImage() {
         cache.clearBackgroundImage()
         _statusMessage.value = "Background photo removed"
+    }
+
+    fun updateErgonomicsConfig(transform: (KeyboardErgonomicsConfig) -> KeyboardErgonomicsConfig) {
+        cache.updateErgonomicsConfig(transform(cache.ergonomicsConfig.value))
+    }
+
+    fun addClipboardText(text: String) {
+        cache.addClipboardText(text)
+        _statusMessage.value = "Copied to AaBoard Clipboard"
     }
 
     private companion object {

@@ -46,8 +46,15 @@ class KeyboardLocalCache private constructor(context: Context) {
     private val _backgroundConfig = MutableStateFlow(loadBackgroundConfigFromPrefs())
     val backgroundConfig: StateFlow<KeyboardBackgroundConfig> = _backgroundConfig.asStateFlow()
 
+    private val _ergonomicsConfig = MutableStateFlow(loadErgonomicsConfigFromPrefs())
+    val ergonomicsConfig: StateFlow<KeyboardErgonomicsConfig> = _ergonomicsConfig.asStateFlow()
+
+    private val _clipboardHistory = MutableStateFlow(loadClipboardHistoryFromPrefs())
+    val clipboardHistory: StateFlow<List<ClipboardItem>> = _clipboardHistory.asStateFlow()
+
     init {
         seedStarterLocalDictionaryIfEmpty()
+        seedStarterClipboardIfEmpty()
         migrateQuickEmojiHiddenDefault()
     }
 
@@ -93,6 +100,56 @@ class KeyboardLocalCache private constructor(context: Context) {
     fun clearBackgroundImage() {
         KeyboardBackgroundStorage.deleteBackgroundFile(_backgroundConfig.value.imagePath)
         updateBackgroundConfig(_backgroundConfig.value.copy(imagePath = null))
+    }
+
+    fun updateErgonomicsConfig(config: KeyboardErgonomicsConfig) {
+        _ergonomicsConfig.value = config
+        prefs.edit()
+            .putString(KEY_ERGO_HEIGHT, config.heightPreset.name)
+            .putString(KEY_ERGO_ONE_HANDED, config.oneHandedMode.name)
+            .putBoolean(KEY_ERGO_KEY_PREVIEW, config.keyPreviewPopupEnabled)
+            .putBoolean(KEY_ERGO_SPACE_GLIDE, config.spacebarCursorGlideEnabled)
+            .putBoolean(KEY_ERGO_DOUBLE_SPACE, config.doubleSpacePunctuationEnabled)
+            .putBoolean(KEY_ERGO_3D_KEYS, config.tactile3dKeysEnabled)
+            .apply()
+    }
+
+    fun addClipboardText(rawText: String, pinned: Boolean = false) {
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+        val current = _clipboardHistory.value
+        val existing = current.firstOrNull { it.text == text }
+        val updatedItem = ClipboardItem(
+            id = existing?.id ?: "clip_${UUID.randomUUID().toString().take(8)}",
+            text = text,
+            isPinned = existing?.isPinned ?: pinned,
+            timestampMillis = System.currentTimeMillis()
+        )
+        val withoutDuplicate = current.filterNot { it.text == text }
+        val sorted = (listOf(updatedItem) + withoutDuplicate)
+            .sortedWith(compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestampMillis })
+            .take(MAX_CLIPBOARD_ITEMS)
+        updateClipboardHistory(sorted)
+    }
+
+    fun toggleClipboardPin(itemId: String) {
+        val updated = _clipboardHistory.value.map { item ->
+            if (item.id == itemId) item.copy(isPinned = !item.isPinned) else item
+        }.sortedWith(compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestampMillis })
+        updateClipboardHistory(updated)
+    }
+
+    fun deleteClipboardItem(itemId: String) {
+        updateClipboardHistory(_clipboardHistory.value.filterNot { it.id == itemId })
+    }
+
+    fun clearUnpinnedClipboard() {
+        updateClipboardHistory(_clipboardHistory.value.filter { it.isPinned })
+    }
+
+    private fun updateClipboardHistory(items: List<ClipboardItem>) {
+        _clipboardHistory.value = items
+        saveClipboardHistory(items)
     }
 
     private fun migrateQuickEmojiHiddenDefault() {
@@ -239,6 +296,28 @@ class KeyboardLocalCache private constructor(context: Context) {
         prefs.edit().putBoolean(KEY_STARTER_SEEDED, true).apply()
     }
 
+    private fun seedStarterClipboardIfEmpty() {
+        if (prefs.getBoolean(KEY_CLIPBOARD_SEEDED, false) || _clipboardHistory.value.isNotEmpty()) return
+        val now = System.currentTimeMillis()
+        val starters = listOf(
+            ClipboardItem(
+                id = "clip_bn_salam",
+                text = "আসসালামু আলাইকুম, কেমন আছেন?",
+                isPinned = true,
+                timestampMillis = now
+            ),
+            ClipboardItem(
+                id = "clip_bn_thanks",
+                text = "অনেক ধন্যবাদ! 🙏",
+                isPinned = true,
+                timestampMillis = now - 1000L
+            )
+        )
+        _clipboardHistory.value = starters
+        saveClipboardHistory(starters)
+        prefs.edit().putBoolean(KEY_CLIPBOARD_SEEDED, true).apply()
+    }
+
     private fun saveDictionaryList(entries: List<DictionaryEntry>) {
         val arr = JSONArray()
         entries.forEach { entry ->
@@ -330,6 +409,61 @@ class KeyboardLocalCache private constructor(context: Context) {
         )
     }
 
+    private fun loadErgonomicsConfigFromPrefs(): KeyboardErgonomicsConfig {
+        val heightRaw = prefs.getString(KEY_ERGO_HEIGHT, KeyboardHeightPreset.STANDARD.name)
+        val handRaw = prefs.getString(KEY_ERGO_ONE_HANDED, OneHandedMode.OFF.name)
+        return KeyboardErgonomicsConfig(
+            heightPreset = enumValues<KeyboardHeightPreset>().firstOrNull { it.name == heightRaw }
+                ?: KeyboardHeightPreset.STANDARD,
+            oneHandedMode = enumValues<OneHandedMode>().firstOrNull { it.name == handRaw }
+                ?: OneHandedMode.OFF,
+            keyPreviewPopupEnabled = prefs.getBoolean(KEY_ERGO_KEY_PREVIEW, true),
+            spacebarCursorGlideEnabled = prefs.getBoolean(KEY_ERGO_SPACE_GLIDE, true),
+            doubleSpacePunctuationEnabled = prefs.getBoolean(KEY_ERGO_DOUBLE_SPACE, true),
+            tactile3dKeysEnabled = prefs.getBoolean(KEY_ERGO_3D_KEYS, true)
+        )
+    }
+
+    private fun saveClipboardHistory(items: List<ClipboardItem>) {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("text", item.text)
+                    put("isPinned", item.isPinned)
+                    put("timestampMillis", item.timestampMillis)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_CLIPBOARD_JSON, arr.toString()).apply()
+    }
+
+    private fun loadClipboardHistoryFromPrefs(): List<ClipboardItem> {
+        val raw = prefs.getString(KEY_CLIPBOARD_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val text = obj.optString("text")
+                    if (text.isNotBlank()) {
+                        add(
+                            ClipboardItem(
+                                id = obj.optString("id"),
+                                text = text,
+                                isPinned = obj.optBoolean("isPinned", false),
+                                timestampMillis = obj.optLong("timestampMillis", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun loadDictionaryFromPrefs(): List<DictionaryEntry> {
         val raw = prefs.getString(KEY_DICTIONARY_JSON, null) ?: return emptyList()
         return try {
@@ -417,6 +551,15 @@ class KeyboardLocalCache private constructor(context: Context) {
         private const val KEY_BG_IMAGE_PATH = "bg_image_path"
         private const val KEY_BG_OVERLAY_ALPHA = "bg_overlay_alpha"
         private const val KEY_BG_KEY_ALPHA = "bg_key_alpha"
+        private const val KEY_ERGO_HEIGHT = "ergo_height"
+        private const val KEY_ERGO_ONE_HANDED = "ergo_one_handed"
+        private const val KEY_ERGO_KEY_PREVIEW = "ergo_key_preview"
+        private const val KEY_ERGO_SPACE_GLIDE = "ergo_space_glide"
+        private const val KEY_ERGO_DOUBLE_SPACE = "ergo_double_space"
+        private const val KEY_ERGO_3D_KEYS = "ergo_3d_keys"
+        private const val KEY_CLIPBOARD_JSON = "clipboard_json"
+        private const val KEY_CLIPBOARD_SEEDED = "clipboard_seeded_v1"
+        private const val MAX_CLIPBOARD_ITEMS = 20
 
         @Volatile
         private var instance: KeyboardLocalCache? = null
