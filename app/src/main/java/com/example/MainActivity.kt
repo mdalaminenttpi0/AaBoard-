@@ -12,13 +12,19 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import android.content.Context
+import android.util.Log
 import com.example.data.configureAppCheck
 import com.example.ime.BornoInputMethodService
 import com.example.ui.BornoStudioShell
 import com.example.ui.theme.MyApplicationTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+
+private const val MAIN_TAG = "AaBoardMain"
 
 class MainActivity : ComponentActivity() {
 
@@ -27,8 +33,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
-        enableEdgeToEdge()
+        runCatching { configureAppCheck(this, intent) }
+            .onFailure { Log.w(MAIN_TAG, "App Check init skipped", it) }
+        runCatching { enableEdgeToEdge() }
+            .onFailure { Log.w(MAIN_TAG, "Edge-to-edge init skipped", it) }
         requestMicFromIme = intent?.getBooleanExtra(
             BornoInputMethodService.EXTRA_REQUEST_MIC_PERMISSION,
             false
@@ -61,6 +69,24 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun safeFirebaseAuth(context: Context): FirebaseAuth? {
+    return try {
+        val appContext = context.applicationContext
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            FirebaseApp.initializeApp(appContext)
+        }
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            null
+        } else {
+            Firebase.auth
+        }
+    } catch (e: Throwable) {
+        if (e is VirtualMachineError) throw e
+        Log.w(MAIN_TAG, "FirebaseAuth unavailable; continuing in offline guest mode", e)
+        null
+    }
+}
+
 @Composable
 fun AppContent(
     autoPromptMicPermission: Boolean,
@@ -68,14 +94,25 @@ fun AppContent(
     autoOpenThemesTab: Boolean,
     onOpenThemesHandled: () -> Unit
 ) {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val context = LocalContext.current
+    val authInstance = remember(context) { safeFirebaseAuth(context) }
+    var currentUser by remember(authInstance) {
+        mutableStateOf(
+            runCatching { authInstance?.currentUser }.getOrNull()
+        )
+    }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    DisposableEffect(authInstance) {
+        if (authInstance == null) {
+            return@DisposableEffect onDispose { }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = runCatching { auth.currentUser }.getOrNull()
+        }
+        runCatching { authInstance.addAuthStateListener(listener) }
+        onDispose {
+            runCatching { authInstance.removeAuthStateListener(listener) }
+        }
     }
 
     val user = currentUser

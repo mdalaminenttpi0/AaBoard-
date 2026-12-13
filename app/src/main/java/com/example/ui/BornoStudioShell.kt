@@ -96,9 +96,11 @@ fun BornoStudioShell(
                 }
                 val cache = KeyboardLocalCache.get(app)
                 val repo = if (currentUserId != null) {
-                    val databaseId = app.getString(R.string.firestore_database_id)
-                    val db = FirebaseFirestore.getInstance(databaseId)
-                    BornoSyncRepository(db = db, cache = cache)
+                    runCatching {
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        val db = FirebaseFirestore.getInstance(databaseId)
+                        BornoSyncRepository(db = db, cache = cache)
+                    }.getOrNull()
                 } else {
                     null
                 }

@@ -98,15 +98,28 @@ private data class ImeSetupStatus(
 )
 
 private fun readImeSetupStatus(context: Context): ImeSetupStatus {
-    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        ?: return ImeSetupStatus(isEnabled = false, isSelected = false)
-    val enabled = imm.enabledInputMethodList.any { it.packageName == context.packageName }
-    val defaultIme = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.DEFAULT_INPUT_METHOD
-    ).orEmpty()
-    val selected = defaultIme.startsWith("${context.packageName}/")
-    return ImeSetupStatus(isEnabled = enabled, isSelected = selected)
+    return runCatching {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            ?: return@runCatching ImeSetupStatus(isEnabled = false, isSelected = false)
+        val enabled = runCatching {
+            imm.enabledInputMethodList.any { it.packageName == context.packageName }
+        }.getOrDefault(false)
+        val defaultIme = runCatching {
+            Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.DEFAULT_INPUT_METHOD
+            ).orEmpty()
+        }.getOrDefault("")
+        val selected = defaultIme.startsWith("${context.packageName}/")
+        ImeSetupStatus(isEnabled = enabled, isSelected = selected)
+    }.getOrDefault(ImeSetupStatus(isEnabled = false, isSelected = false))
+}
+
+private fun hasRecordAudioPermission(context: Context): Boolean {
+    return runCatching {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
 }
 
 @Composable
@@ -125,10 +138,7 @@ fun StudioSandboxScreen(
 
     var imeStatus by remember { mutableStateOf(readImeSetupStatus(context)) }
     var hasMicPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(hasRecordAudioPermission(context))
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -139,7 +149,7 @@ fun StudioSandboxScreen(
 
     LaunchedEffect(autoPromptMicPermission) {
         if (autoPromptMicPermission && !hasMicPermission) {
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            runCatching { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
             onMicPromptHandled()
         }
     }
@@ -148,10 +158,7 @@ fun StudioSandboxScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 imeStatus = readImeSetupStatus(context)
-                hasMicPermission = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
+                hasMicPermission = hasRecordAudioPermission(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -350,7 +357,9 @@ fun StudioSandboxScreen(
                     ) {
                         Button(
                             onClick = {
-                                context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                                }
                             },
                             enabled = !imeStatus.isEnabled,
                             shape = RoundedCornerShape(12.dp),
@@ -372,8 +381,10 @@ fun StudioSandboxScreen(
 
                         OutlinedButton(
                             onClick = {
-                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                                imm?.showInputMethodPicker()
+                                runCatching {
+                                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                    imm?.showInputMethodPicker()
+                                }
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -587,8 +598,10 @@ fun StudioSandboxScreen(
                                 IconButton(
                                     onClick = {
                                         val full = committedText + composingText
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("AaBoard", full))
+                                        runCatching {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(ClipData.newPlainText("AaBoard", full))
+                                        }
                                         viewModel.addClipboardText(full)
                                     },
                                     modifier = Modifier.testTag("sandbox_copy_button")
@@ -762,8 +775,10 @@ fun StudioSandboxScreen(
                         },
                         onOpenStudioThemesClick = onNavigateToThemes,
                         onCopyTranslatedText = { translated ->
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("AaBoard Translation", translated))
+                            runCatching {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("AaBoard Translation", translated))
+                            }
                             viewModel.addClipboardText(translated)
                         }
                     )

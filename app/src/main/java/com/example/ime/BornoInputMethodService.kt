@@ -269,7 +269,7 @@ class BornoInputMethodService : InputMethodService(),
     }
 
     private fun saveLearnedWord(word: String, language: WordLanguage) {
-        val uid = Firebase.auth.currentUser?.uid
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
         val repo = syncRepo
         if (uid == null || repo == null) {
             cache.addLocalDictionaryEntry(
@@ -292,7 +292,7 @@ class BornoInputMethodService : InputMethodService(),
     }
 
     private fun saveSettingsToCloud(updated: KeyboardSettings) {
-        val uid = Firebase.auth.currentUser?.uid ?: return
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return
         val repo = syncRepo ?: return
         serviceScope.launch {
             repo.saveKeyboardSettings(uid, updated)

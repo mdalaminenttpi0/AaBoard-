@@ -24,7 +24,11 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         val appContext = context.applicationContext
         if (FirebaseApp.getApps(appContext).isEmpty()) {
-            FirebaseApp.initializeApp(appContext)
+            val initialized = FirebaseApp.initializeApp(appContext)
+            if (initialized == null && FirebaseApp.getApps(appContext).isEmpty()) {
+                Log.w(TAG, "FirebaseApp configuration missing; skipping App Check setup.")
+                return
+            }
         }
 
         if (BuildConfig.DEBUG) {
@@ -73,7 +77,8 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Log.e(TAG, "recaptcha_site_key string resource not found in package.")
             }
         }
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        if (e is VirtualMachineError) throw e
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }
