@@ -21,6 +21,20 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Ensure Sherpa-ONNX offline voice AAR
+        run: |
+          mkdir -p app/libs
+          AAR_PATH="app/libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"
+          if [ ! -f "$AAR_PATH" ] || [ "$(stat -c%s "$AAR_PATH")" -lt 10000000 ]; then
+            curl -fSL --retry 3 \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar" \
+              -o "$AAR_PATH.part" || \
+            curl -fSL --retry 3 \
+              "https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar/2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar" \
+              -o "$AAR_PATH.part"
+            mv "$AAR_PATH.part" "$AAR_PATH"
+          fi
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 

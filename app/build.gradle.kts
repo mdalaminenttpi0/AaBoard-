@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.net.HttpURLConnection
+import java.net.URI
 
 plugins {
   alias(libs.plugins.android.application)
@@ -114,7 +116,72 @@ dependencies {
   implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
-  implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"))
+  val sherpaOnnxAar = file("libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar")
+  if (!sherpaOnnxAar.exists() || sherpaOnnxAar.length() < 10_000_000L) {
+    sherpaOnnxAar.parentFile?.mkdirs()
+    val aarMirrors = listOf(
+      "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar",
+      "https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar/2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"
+    )
+    var downloaded = false
+    val tempFile = file("libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar.part")
+    for (mirrorUrl in aarMirrors) {
+      try {
+        var currentUrl = mirrorUrl
+        var redirects = 0
+        var conn: HttpURLConnection? = null
+        while (redirects < 6) {
+          val candidate = (URI.create(currentUrl).toURL().openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            connectTimeout = 30_000
+            readTimeout = 120_000
+            setRequestProperty("User-Agent", "AAKeyboard-Gradle/1.0")
+          }
+          val code = candidate.responseCode
+          if (code in 300..399) {
+            val location = candidate.getHeaderField("Location")
+            candidate.disconnect()
+            if (location.isNullOrBlank()) break
+            currentUrl = URI.create(currentUrl).resolve(location).toString()
+            redirects++
+            continue
+          }
+          if (code == HttpURLConnection.HTTP_OK) {
+            conn = candidate
+          } else {
+            candidate.disconnect()
+          }
+          break
+        }
+        if (conn != null) {
+          try {
+            conn.inputStream.use { input ->
+              tempFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (tempFile.length() >= 10_000_000L) {
+              if (sherpaOnnxAar.exists()) sherpaOnnxAar.delete()
+              if (!tempFile.renameTo(sherpaOnnxAar)) {
+                tempFile.copyTo(sherpaOnnxAar, overwrite = true)
+                tempFile.delete()
+              }
+              downloaded = true
+              break
+            }
+          } finally {
+            conn.disconnect()
+          }
+        }
+      } catch (_: Exception) {
+        if (tempFile.exists()) tempFile.delete()
+      }
+    }
+    if (!downloaded && (!sherpaOnnxAar.exists() || sherpaOnnxAar.length() < 10_000_000L)) {
+      throw GradleException(
+        "Failed to download sherpa-onnx-static-link-onnxruntime-2.0.4.aar to ${sherpaOnnxAar.absolutePath}"
+      )
+    }
+  }
+  implementation(files(sherpaOnnxAar))
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
