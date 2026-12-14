@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -72,6 +74,8 @@ class BornoInputMethodService : InputMethodService(),
     private val clipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
         captureLatestClip()
     }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var voiceActivityFallbackRunnable: Runnable? = null
 
     private var lastImeEditMillis: Long = 0L
 
@@ -182,9 +186,74 @@ class BornoInputMethodService : InputMethodService(),
             controller.onVoiceResult(recognized)
         }
 
+        VoiceInputBridge.setDirectConsumer { recognized ->
+            if (currentInputConnection != null && isInputViewShown) {
+                controller.onVoiceResult(recognized)
+                true
+            } else {
+                false
+            }
+        }
+        VoiceInputBridge.setFallbackTrigger {
+            val lang = controller.uiState.value.activeLanguage
+            startInlineVoiceOrRequestPermission(lang)
+        }
+
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboardManager?.addPrimaryClipChangedListener(clipChangedListener)
         captureLatestClip()
+    }
+
+    private fun startInlineVoiceOrRequestPermission(language: WordLanguage) {
+        if (!voiceManager.hasMicPermission()) {
+            voiceManager.startListening(language)
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(EXTRA_REQUEST_MIC_PERMISSION, true)
+            }
+            runCatching { startActivity(intent) }
+        } else {
+            voiceManager.startListening(language)
+        }
+    }
+
+    private fun launchVoiceTyping(language: WordLanguage) {
+        voiceActivityFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        voiceActivityFallbackRunnable = null
+
+        if (VoiceInputActivity.canResolveSpeechActivity(applicationContext)) {
+            val token = VoiceInputBridge.nextLaunchToken()
+            val launchIntent = VoiceInputActivity.createLaunchIntent(this, language, token)
+            val launched = runCatching {
+                startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
+
+            if (launched) {
+                // If an OEM ROM (e.g., MIUI background popup restriction) silently blocked the activity,
+                // automatically fall back to inline SpeechRecognizer after 1.4 seconds.
+                val fallbackCheck = Runnable {
+                    if (!VoiceInputBridge.wasActivityOpened(token)) {
+                        startInlineVoiceOrRequestPermission(language)
+                    }
+                }
+                voiceActivityFallbackRunnable = fallbackCheck
+                mainHandler.postDelayed(fallbackCheck, 1_400L)
+                return
+            }
+        }
+
+        startInlineVoiceOrRequestPermission(language)
+    }
+
+    private fun consumePendingVoiceResultIfAny() {
+        val pending = VoiceInputBridge.consumePendingResult() ?: return
+        if (currentInputConnection != null) {
+            controller.onVoiceResult(pending)
+        } else {
+            // Re-queue briefly if InputConnection is still binding
+            VoiceInputBridge.deliverResult(pending)
+        }
     }
 
     override fun onCreateInputView(): View {
@@ -231,16 +300,7 @@ class BornoInputMethodService : InputMethodService(),
                         when (voiceState) {
                             is VoiceTypingState.Listening -> voiceManager.finishListening()
                             is VoiceTypingState.Transcribing -> voiceManager.stopListening()
-                            else -> if (!voiceManager.hasMicPermission()) {
-                                voiceManager.startListening(uiState.activeLanguage)
-                                val intent = Intent(this@BornoInputMethodService, MainActivity::class.java).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    putExtra(EXTRA_REQUEST_MIC_PERMISSION, true)
-                                }
-                                startActivity(intent)
-                            } else {
-                                voiceManager.startListening(uiState.activeLanguage)
-                            }
+                            else -> launchVoiceTyping(uiState.activeLanguage)
                         }
                     },
                     onRequestMicPermissionClick = {
@@ -277,6 +337,12 @@ class BornoInputMethodService : InputMethodService(),
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         controller.syncFromCache()
         controller.resetSession()
+        consumePendingVoiceResultIfAny()
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        consumePendingVoiceResultIfAny()
     }
 
     override fun onUpdateSelection(
@@ -321,6 +387,10 @@ class BornoInputMethodService : InputMethodService(),
     }
 
     override fun onDestroy() {
+        voiceActivityFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        voiceActivityFallbackRunnable = null
+        VoiceInputBridge.setDirectConsumer(null)
+        VoiceInputBridge.setFallbackTrigger(null)
         clipboardManager?.removePrimaryClipChangedListener(clipChangedListener)
         voiceManager.destroy()
         serviceScope.cancel()

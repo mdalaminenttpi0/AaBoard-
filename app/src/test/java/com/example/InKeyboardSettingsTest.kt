@@ -879,6 +879,44 @@ class InKeyboardSettingsTest {
             controller.deleteCustomPhrase("আসসালামু আলাইকুম, আমি ৫ মিনিটে কল করছি।")
             assertFalse(controller.uiState.value.customPhrases.contains("আসসালামু আলাইকুম, আমি ৫ মিনিটে কল করছি।"))
         }
+
+    @Test
+    fun voiceInputBridge_deliversResultsAndBuildsBanglaEnglishSpeechIntents() {
+        com.example.ime.VoiceInputBridge.clear()
+        com.example.ime.VoiceInputBridge.setDirectConsumer(null)
+
+        // 1. Deferred delivery when IME is paused behind VoiceInputActivity -> consumed on resume
+        com.example.ime.VoiceInputBridge.deliverResult("আমি এখন বাসায় যাচ্ছি")
+        assertEquals("আমি এখন বাসায় যাচ্ছি", com.example.ime.VoiceInputBridge.consumePendingResult())
+        assertEquals(null, com.example.ime.VoiceInputBridge.consumePendingResult())
+
+        // 2. Direct delivery when IME stays attached behind translucent dialog
+        val delivered = mutableListOf<String>()
+        com.example.ime.VoiceInputBridge.setDirectConsumer { text ->
+            delivered.add(text)
+            true
+        }
+        com.example.ime.VoiceInputBridge.deliverResult("Hello WhatsApp")
+        assertEquals(listOf("Hello WhatsApp"), delivered)
+        assertEquals(null, com.example.ime.VoiceInputBridge.consumePendingResult())
+        com.example.ime.VoiceInputBridge.setDirectConsumer(null)
+
+        // 3. Launch token handshake detects whether activity opened
+        val token = com.example.ime.VoiceInputBridge.nextLaunchToken()
+        assertFalse(com.example.ime.VoiceInputBridge.wasActivityOpened(token))
+        com.example.ime.VoiceInputBridge.markActivityOpened(token)
+        assertTrue(com.example.ime.VoiceInputBridge.wasActivityOpened(token))
+
+        // 4. Raw speech intents set exact Bangla (bn-BD) and English (en-US) locales without broken flags
+        val bnIntent = com.example.ime.VoiceInputActivity.buildRawSpeechIntent("com.example", WordLanguage.BN)
+        assertEquals(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH, bnIntent.action)
+        assertEquals("bn-BD", bnIntent.getStringExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE))
+        assertFalse(bnIntent.hasExtra(android.speech.RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE))
+
+        val enIntent = com.example.ime.VoiceInputActivity.buildRawSpeechIntent("com.example", WordLanguage.EN)
+        assertEquals("en-US", enIntent.getStringExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE))
+        com.example.ime.VoiceInputBridge.clear()
+    }
 }
 
 

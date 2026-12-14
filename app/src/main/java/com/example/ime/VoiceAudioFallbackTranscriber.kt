@@ -129,7 +129,14 @@ internal class VoiceAudioFallbackTranscriber {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "AI voice audio fallback failed", e)
-                onError("ভয়েস শনাক্ত করা যায়নি — ইন্টারনেট ও মাইক্রোফোন পরীক্ষা করুন")
+                val msg = e.message.orEmpty().lowercase()
+                val isAuthOrAppCheck = "403" in msg || "app check" in msg || "permission" in msg
+                val userMsg = if (isAuthOrAppCheck) {
+                    "ভয়েস সার্ভিস পাওয়া যায়নি — ফোনে Google অ্যাপ চালু আছে কিনা দেখুন"
+                } else {
+                    "ভয়েস শনাক্ত করা যায়নি — আবার চেষ্টা করুন"
+                }
+                onError(userMsg)
             }
         }
     }
