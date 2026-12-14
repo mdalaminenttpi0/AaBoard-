@@ -291,6 +291,7 @@ class BornoInputMethodService : InputMethodService(),
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         controller.syncFromCache()
         controller.resetSession()
+        voiceManager.dismissError()
     }
 
     override fun onUpdateSelection(

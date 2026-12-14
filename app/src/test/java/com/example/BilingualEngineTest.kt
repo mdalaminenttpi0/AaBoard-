@@ -562,6 +562,22 @@ class BilingualEngineTest {
             assertTrue(prompt.contains("Text:"))
         }
     }
+
+    @Test
+    fun offlineVoiceTranscriptCleaner_stripsSpecialTokensAndFormatsCasing() {
+        assertEquals(
+            "আমি ভালো আছি",
+            com.example.ime.VoiceTypingManager.cleanTranscript("▁আমি <unk> __DUMMY__ ▁ভালো <blk> ▁আছি <sos/eos>", WordLanguage.BN)
+        )
+        assertEquals(
+            "Hello I am ready",
+            com.example.ime.VoiceTypingManager.cleanTranscript("▁HELLO <unk> ▁I ▁AM ▁READY", WordLanguage.EN)
+        )
+        assertEquals(
+            "",
+            com.example.ime.VoiceTypingManager.cleanTranscript("<unk> <blk> __DUMMY__", WordLanguage.BN)
+        )
+    }
 }
 
 

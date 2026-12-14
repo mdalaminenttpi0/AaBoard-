@@ -102,6 +102,13 @@ class VoiceTypingManager(
         }
 
         if (!modelManager.isModelReady(language)) {
+            synchronized(recognizerLock) {
+                if (cachedLanguage == language) {
+                    runCatching { cachedRecognizer?.release() }
+                    cachedRecognizer = null
+                    cachedLanguage = null
+                }
+            }
             val spec = OfflineVoiceModelManager.specFor(language)
             _state.value = VoiceTypingState.ModelNotDownloaded(
                 language = language,
@@ -193,14 +200,24 @@ class VoiceTypingManager(
                         )
                     }
                     is OfflineModelDownloadState.Ready -> {
-                        activeDownloadObserverJob?.cancel()
-                        activeDownloadObserverJob = null
                         startOfflineStreamingSession(sessionId, language)
+                        val jobToCancel = activeDownloadObserverJob
+                        activeDownloadObserverJob = null
+                        jobToCancel?.cancel()
                     }
                     is OfflineModelDownloadState.Error -> {
                         _state.value = VoiceTypingState.Error(dl.message)
-                        activeDownloadObserverJob?.cancel()
+                        val jobToCancel = activeDownloadObserverJob
                         activeDownloadObserverJob = null
+                        jobToCancel?.cancel()
+                    }
+                    OfflineModelDownloadState.NotDownloaded -> {
+                        if (_state.value is VoiceTypingState.DownloadingModel) {
+                            _state.value = VoiceTypingState.Idle
+                            val jobToCancel = activeDownloadObserverJob
+                            activeDownloadObserverJob = null
+                            jobToCancel?.cancel()
+                        }
                     }
                     else -> Unit
                 }
@@ -524,6 +541,10 @@ class VoiceTypingManager(
 
         internal fun cleanTranscript(raw: String, language: WordLanguage): String {
             val normalized = raw
+                .replace("<unk>", " ", ignoreCase = true)
+                .replace("<blk>", " ", ignoreCase = true)
+                .replace("<sos/eos>", " ", ignoreCase = true)
+                .replace("__DUMMY__", " ")
                 .replace('\u2581', ' ')
                 .replace(Regex("\\s+"), " ")
                 .trim()

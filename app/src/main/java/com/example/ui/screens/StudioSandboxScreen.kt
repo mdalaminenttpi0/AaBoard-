@@ -145,15 +145,22 @@ fun StudioSandboxScreen(
         mutableStateOf(hasRecordAudioPermission(context))
     }
 
+    var pendingVoiceStartAfterGrant by remember { mutableStateOf(false) }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasMicPermission = granted
+        if (!granted) {
+            pendingVoiceStartAfterGrant = false
+        }
     }
 
     LaunchedEffect(autoPromptMicPermission) {
-        if (autoPromptMicPermission && !hasMicPermission) {
-            runCatching { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+        if (autoPromptMicPermission) {
+            if (!hasMicPermission) {
+                runCatching { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+            }
             onMicPromptHandled()
         }
     }
@@ -305,6 +312,15 @@ fun StudioSandboxScreen(
     var isKeyboardVisible by remember { mutableStateOf(true) }
     val keyboardState by controller.uiState.collectAsState()
     val voiceState by voiceManager.state.collectAsState()
+    LaunchedEffect(hasMicPermission, pendingVoiceStartAfterGrant) {
+        if (hasMicPermission) {
+            voiceManager.dismissError()
+            if (pendingVoiceStartAfterGrant) {
+                pendingVoiceStartAfterGrant = false
+                voiceManager.startListening(keyboardState.activeLanguage)
+            }
+        }
+    }
     val palette = remember(settings, customThemes) {
         PresetKeyboardThemes.resolvePalette(settings, customThemes)
     }
@@ -613,7 +629,10 @@ fun StudioSandboxScreen(
                             if (committedText.isNotEmpty() || composingText.isNotEmpty()) {
                                 IconButton(
                                     onClick = {
-                                        val full = committedText + composingText
+                                        val safeIdx = cursorIndex.coerceIn(0, committedText.length)
+                                        val full = committedText.substring(0, safeIdx) +
+                                            composingText +
+                                            committedText.substring(safeIdx)
                                         runCatching {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                             cm?.setPrimaryClip(ClipData.newPlainText("AA keyboard", full))
@@ -738,7 +757,12 @@ fun StudioSandboxScreen(
 
                     Spacer(Modifier.height(8.dp))
 
-                    val totalText = (committedText + composingText).trim()
+                    val safeCountIdx = cursorIndex.coerceIn(0, committedText.length)
+                    val totalText = (
+                        committedText.substring(0, safeCountIdx) +
+                            composingText +
+                            committedText.substring(safeCountIdx)
+                        ).trim()
                     val wordCount = if (totalText.isEmpty()) 0 else totalText.split(Regex("\\s+")).size
                     val charCount = committedText.length + composingText.length
                     Row(
@@ -798,6 +822,7 @@ fun StudioSandboxScreen(
                                 is VoiceTypingState.DownloadingModel -> voiceManager.cancelActiveDownload(current.language)
                                 else -> {
                                     if (!hasMicPermission) {
+                                        pendingVoiceStartAfterGrant = true
                                         micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     } else {
                                         voiceManager.startListening(keyboardState.activeLanguage)
@@ -806,6 +831,7 @@ fun StudioSandboxScreen(
                             }
                         },
                         onRequestMicPermissionClick = {
+                            pendingVoiceStartAfterGrant = true
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         },
                         onHideKeyboardClick = {

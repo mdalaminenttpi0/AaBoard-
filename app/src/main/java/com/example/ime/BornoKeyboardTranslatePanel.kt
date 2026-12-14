@@ -71,7 +71,7 @@ internal fun InKeyboardTranslateBar(
     onClose: () -> Unit
 ) {
     val chipRim = if (palette.isLight) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.16f)
-    val latestClip = uiState.clipboardItems.firstOrNull()?.text.orEmpty()
+    val latestClip = uiState.clipboardItems.maxByOrNull { it.timestampMillis }?.text.orEmpty()
     val sourceLang = uiState.translateSourceLanguage
     val targetLang = uiState.translateTargetLanguage
     val translateState = uiState.translateUiState

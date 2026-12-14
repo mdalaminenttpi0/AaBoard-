@@ -259,6 +259,9 @@ fun SettingsScreen(
                         tag = "toggle_emoji_suggestions",
                         onCheckedChange = { checked ->
                             viewModel.updateHideConfig { it.copy(hideQuickEmojiBar = !checked) }
+                            if (checked && !settings.emojiSuggestionsEnabled) {
+                                viewModel.updateSettings { it.copy(emojiSuggestionsEnabled = true) }
+                            }
                         }
                     )
                     SettingToggleRow(
@@ -408,6 +411,13 @@ fun SettingsScreen(
                         onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideBanglaVowelsKey = v) } }
                     )
                     SettingToggleRow(
+                        title = "Hide Translate Key",
+                        subtitle = "Hide the live Translate & AI Rewrite toolbar button",
+                        checked = hideConfig.hideTranslateKey,
+                        tag = "toggle_hide_translate_key",
+                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideTranslateKey = v) } }
+                    )
+                    SettingToggleRow(
                         title = "Hide Suggestion Toolbar",
                         subtitle = "Hide top suggestion & mode bar for compact layout",
                         checked = hideConfig.hideSuggestionBar,
@@ -448,13 +458,6 @@ fun SettingsScreen(
                         checked = hideConfig.hideLanguageKey,
                         tag = "toggle_hide_language_key",
                         onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideLanguageKey = v) } }
-                    )
-                    SettingToggleRow(
-                        title = "Hide Bangla Mode Key",
-                        subtitle = "Hide Avro / বিজয় / Classic toggle chip",
-                        checked = hideConfig.hideBanglaModeKey,
-                        tag = "toggle_hide_bangla_mode_key",
-                        onCheckedChange = { v -> viewModel.updateHideConfig { it.copy(hideBanglaModeKey = v) } }
                     )
                     SettingToggleRow(
                         title = "Hide Period (। / .) Key",

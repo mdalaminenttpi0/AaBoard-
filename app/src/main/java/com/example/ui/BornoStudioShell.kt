@@ -119,6 +119,12 @@ fun BornoStudioShell(
         }
     }
 
+    LaunchedEffect(autoPromptMicPermission) {
+        if (autoPromptMicPermission) {
+            currentTab = StudioTab.SANDBOX
+        }
+    }
+
     val statusMessage by viewModel.statusMessage.collectAsState()
     LaunchedEffect(statusMessage) {
         val msg = statusMessage

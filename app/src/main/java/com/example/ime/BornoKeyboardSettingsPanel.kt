@@ -837,7 +837,6 @@ internal fun InKeyboardSettingsPanel(
                     Triple("Hide Emoji Picker Key", hideConfig.hideEmojiKey) { v -> hideConfig.copy(hideEmojiKey = v) },
                     Triple("Hide Font Styles (Aa) Key", hideConfig.hideStylesKey) { v -> hideConfig.copy(hideStylesKey = v) },
                     Triple("Hide Language (🌐) Key", hideConfig.hideLanguageKey) { v -> hideConfig.copy(hideLanguageKey = v) },
-                    Triple("Hide Bangla Mode Key", hideConfig.hideBanglaModeKey) { v -> hideConfig.copy(hideBanglaModeKey = v) },
                     Triple("Hide Period (। / .) Key", hideConfig.hidePeriodKey) { v -> hideConfig.copy(hidePeriodKey = v) },
                     Triple("Hide Number / Extra Row", hideConfig.hideNumberRow) { v -> hideConfig.copy(hideNumberRow = v) },
                     Triple("Hide Keycap Hints", hideConfig.hideKeyHints) { v -> hideConfig.copy(hideKeyHints = v) },
