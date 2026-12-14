@@ -154,6 +154,14 @@ class InKeyboardSettingsTest {
                 }
                 emit(com.example.engine.TranslateUiState.Success(out))
             }
+
+            override fun rewriteStream(
+                sourceText: String,
+                mode: com.example.engine.AiWriteMode
+            ) = kotlinx.coroutines.flow.flow {
+                emit(com.example.engine.TranslateUiState.Loading)
+                emit(com.example.engine.TranslateUiState.Success("[${mode.id}] $sourceText"))
+            }
         }
 
         val controller = KeyboardController(
@@ -750,6 +758,127 @@ class InKeyboardSettingsTest {
         controller.onBackspace()
         assertEquals("", controller.uiState.value.translateSourceText)
     }
+
+    @Test
+    fun keyboardController_upgradedAiWriteCaseCycleDoubleSpaceUndoSlashTriggersAutoLearnAndCustomPhrases() =
+        kotlinx.coroutines.test.runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val cache = KeyboardLocalCache.get(context)
+            cache.clearLearnedWords()
+            val buffer = StringBuilder()
+            var composing = ""
+            var nowMs = 1_735_689_600_000L
+
+            val target = object : KeyboardTextTarget {
+                override fun setComposing(text: String) {
+                    composing = text
+                }
+                override fun commitText(text: String) {
+                    composing = ""
+                    buffer.append(text)
+                }
+                override fun finishComposing() {
+                    if (composing.isNotEmpty()) {
+                        buffer.append(composing)
+                        composing = ""
+                    }
+                }
+                override fun deleteBeforeCursor(count: Int) {
+                    val remove = count.coerceAtMost(buffer.length)
+                    buffer.delete(buffer.length - remove, buffer.length)
+                }
+                override fun getCharBeforeCursor(): Char? = buffer.lastOrNull()
+                override fun getTextBeforeCursor(count: Int): String = buffer.takeLast(count).toString()
+                override fun moveCursor(delta: Int) {}
+                override fun performEnterAction() {}
+            }
+
+            val fakeAi = object : com.example.engine.GeminiTranslator {
+                override fun translateStream(
+                    sourceText: String,
+                    sourceLanguage: com.example.engine.TranslateLanguage,
+                    targetLanguage: com.example.engine.TranslateLanguage
+                ) = kotlinx.coroutines.flow.flowOf(com.example.engine.TranslateUiState.Success("TR:$sourceText"))
+
+                override fun rewriteStream(
+                    sourceText: String,
+                    mode: com.example.engine.AiWriteMode
+                ) = kotlinx.coroutines.flow.flowOf(
+                    com.example.engine.TranslateUiState.Success("POLITE:$sourceText")
+                )
+            }
+
+            val controller = KeyboardController(
+                cache = cache,
+                targetProvider = { target },
+                scope = this,
+                translator = fakeAi,
+                clockMillis = { nowMs }
+            )
+            controller.resetAllSettings()
+            controller.setLanguage(WordLanguage.EN)
+
+            // 1. Live word case-cycling on Shift: hello -> Hello -> HELLO -> hello
+            "hello".forEach { controller.onKeyChar(it) }
+            assertEquals("hello", controller.uiState.value.composingDisplay)
+            controller.toggleShift()
+            assertEquals("Hello", controller.uiState.value.composingDisplay)
+            assertEquals("Hello", composing)
+            controller.toggleShift()
+            assertEquals("HELLO", controller.uiState.value.composingDisplay)
+            controller.toggleShift()
+            assertEquals("hello", controller.uiState.value.composingDisplay)
+            controller.onSpace()
+            assertEquals("hello ", buffer.toString())
+
+            // 2. 1-tap Backspace undo for double-space period (reverts ". " -> " ")
+            nowMs += 150L
+            controller.onSpace()
+            assertEquals("hello. ", buffer.toString())
+            assertEquals(com.example.ime.ShiftState.ONCE, controller.uiState.value.shiftState)
+            controller.onBackspace()
+            assertEquals("hello ", buffer.toString())
+            assertEquals(com.example.ime.ShiftState.OFF, controller.uiState.value.shiftState)
+
+            // 3. Dynamic /date slash command suggestion
+            buffer.clear()
+            "/date".forEach { controller.onKeyChar(it) }
+            assertTrue(controller.uiState.value.wordSuggestions.any { it.shortcutTrigger == "/date" })
+            val dateChip = controller.uiState.value.wordSuggestions.first { it.shortcutTrigger == "/date" }
+            controller.onSuggestionClicked(dateChip)
+            assertTrue(buffer.toString().contains(dateChip.text))
+
+            // 4. Auto-learning personal word frequency
+            buffer.clear()
+            "supernova".forEach { controller.onKeyChar(it) }
+            controller.onSpace()
+            assertTrue((cache.learnedWords.value["supernova"] ?: 0) >= 1)
+            "supern".forEach { controller.onKeyChar(it) }
+            assertTrue(controller.uiState.value.wordSuggestions.any { it.text == "supernova" })
+            controller.onSpace()
+
+            // 5. AI Smart Rewrite mode inside unified bar
+            buffer.clear()
+            buffer.append("send file fast")
+            controller.toggleTranslatePanel()
+            testScheduler.advanceUntilIdle()
+            controller.selectAiWriteMode(com.example.engine.AiWriteMode.POLITE)
+            testScheduler.advanceUntilIdle()
+            assertEquals(com.example.engine.AssistantBarMode.AI_WRITE, controller.uiState.value.assistantBarMode)
+            assertEquals(
+                com.example.engine.TranslateUiState.Success("POLITE:send file fast"),
+                controller.uiState.value.translateUiState
+            )
+            assertTrue(controller.applyTranslationToTarget(replaceCaptured = true))
+            assertEquals("POLITE:send file fast", buffer.toString())
+
+            // 6. Custom Quick Phrases: save from clipboard & delete
+            cache.addClipboardText("আসসালামু আলাইকুম, আমি ৫ মিনিটে কল করছি।")
+            assertTrue(controller.saveClipboardAsQuickPhrase())
+            assertTrue(controller.uiState.value.customPhrases.contains("আসসালামু আলাইকুম, আমি ৫ মিনিটে কল করছি।"))
+            controller.deleteCustomPhrase("আসসালামু আলাইকুম, আমি ৫ মিনিটে কল করছি।")
+            assertFalse(controller.uiState.value.customPhrases.contains("আসসালামু আলাইকুম, আমি ৫ মিনিটে কল করছি।"))
+        }
 }
 
 

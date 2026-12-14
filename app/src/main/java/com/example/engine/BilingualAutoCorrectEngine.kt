@@ -194,7 +194,8 @@ object BilingualAutoCorrectEngine {
         previousWord: String?,
         cloudEntries: List<DictionaryEntry>,
         autoCorrectEnabled: Boolean,
-        suggestionLevel: SuggestionCorrectionLevel = SuggestionCorrectionLevel.MEDIUM
+        suggestionLevel: SuggestionCorrectionLevel = SuggestionCorrectionLevel.MEDIUM,
+        learnedWordFrequencies: Map<String, Int> = emptyMap()
     ): List<WordSuggestion> {
         val maxResults = suggestionLevel.maxSuggestions
         val effectiveAutoCorrect = autoCorrectEnabled && suggestionLevel.autoCommitCorrections
@@ -243,6 +244,20 @@ object BilingualAutoCorrectEngine {
                 }
             }
 
+        // 3b. Locally auto-learned frequently typed English words
+        learnedWordFrequencies.entries
+            .filter { (word, _) ->
+                word.none { it in '\u0980'..'\u09FF' } && word.startsWith(lower, ignoreCase = true)
+            }
+            .sortedByDescending { it.value }
+            .take(maxResults)
+            .forEach { (word, _) ->
+                val formatted = matchCase(word, rawToken)
+                if (seen.add(formatted)) {
+                    suggestions.add(WordSuggestion(text = formatted))
+                }
+            }
+
         // 4. Core dictionary exact or prefix matches
         englishCoreWords
             .filter { it.startsWith(lower, ignoreCase = true) }
@@ -261,7 +276,12 @@ object BilingualAutoCorrectEngine {
             SuggestionCorrectionLevel.MEDIUM -> if (lower.length <= 4) 1 else 2
             SuggestionCorrectionLevel.HIGH -> if (lower.length <= 4) 1 else 2
         }
-        val allWords = (cloudEntries.filter { it.language == WordLanguage.EN.name }.map { it.word } + englishCoreWords).distinct()
+        val learnedEnWords = learnedWordFrequencies.keys.filter { word -> word.none { it in '\u0980'..'\u09FF' } }
+        val allWords = (
+            cloudEntries.filter { it.language == WordLanguage.EN.name }.map { it.word } +
+                learnedEnWords +
+                englishCoreWords
+            ).distinct()
         if (lower.length >= 3 && allWords.none { it.equals(lower, ignoreCase = true) }) {
             val fuzzyMatches = allWords
                 .filter { abs(it.length - lower.length) <= allowedFuzzyDist }
@@ -300,7 +320,8 @@ object BilingualAutoCorrectEngine {
         isAvro: Boolean,
         autoCorrectEnabled: Boolean,
         suggestionLevel: SuggestionCorrectionLevel = SuggestionCorrectionLevel.MEDIUM,
-        isAvroEnBn: Boolean = false
+        isAvroEnBn: Boolean = false,
+        learnedWordFrequencies: Map<String, Int> = emptyMap()
     ): List<WordSuggestion> {
         val maxResults = suggestionLevel.maxSuggestions
         val effectiveAutoCorrect = autoCorrectEnabled && suggestionLevel.autoCommitCorrections
@@ -346,7 +367,7 @@ object BilingualAutoCorrectEngine {
         }
         val primaryBangla = phoneticVariants.firstOrNull().orEmpty().ifBlank { transliteratedToken }
 
-        // 2b. Avro ইং-বাং bilingual English detection
+        // 2b. Banglish bilingual English detection
         val lowerRaw = rawInputToken.lowercase()
         val englishMatchesForEnBn = if (isAvroEnBn && rawInputToken.isNotBlank()) {
             suggestEnglish(
@@ -354,7 +375,8 @@ object BilingualAutoCorrectEngine {
                 previousWord = previousWord,
                 cloudEntries = cloudEntries,
                 autoCorrectEnabled = autoCorrectEnabled,
-                suggestionLevel = suggestionLevel
+                suggestionLevel = suggestionLevel,
+                learnedWordFrequencies = learnedWordFrequencies
             )
         } else {
             emptyList()
@@ -365,6 +387,7 @@ object BilingualAutoCorrectEngine {
             (
                 lowerRaw in englishCoreWordSet ||
                     englishTypoCorrections.containsKey(lowerRaw) ||
+                    learnedWordFrequencies.containsKey(lowerRaw) ||
                     cloudEntries.any { it.language == WordLanguage.EN.name && it.word.equals(lowerRaw, ignoreCase = true) }
                 )
 
@@ -401,7 +424,7 @@ object BilingualAutoCorrectEngine {
             )
         }
 
-        // 4b. In Avro ইং-বাং, surface English suggestions right beside primary Bangla
+        // 4b. In Banglish, surface English suggestions right beside primary Bangla
         if (isAvroEnBn && englishMatchesForEnBn.isNotEmpty()) {
             englishMatchesForEnBn.take(2).forEach { enSug ->
                 if (seen.add(enSug.text)) {
@@ -425,6 +448,21 @@ object BilingualAutoCorrectEngine {
                 }
             }
 
+        // 5b. Locally auto-learned frequently typed Bangla words
+        if (primaryBangla.isNotEmpty()) {
+            learnedWordFrequencies.entries
+                .filter { (word, _) ->
+                    word != primaryBangla &&
+                        word.any { it in '\u0980'..'\u09FF' } &&
+                        word.startsWith(primaryBangla)
+                }
+                .sortedByDescending { it.value }
+                .take(maxResults)
+                .forEach { (word, _) ->
+                    if (seen.add(word)) suggestions.add(WordSuggestion(text = word))
+                }
+        }
+
         // 6. Other phonetic variants
         phoneticVariants.drop(1).forEach { variant ->
             if (seen.add(variant)) {
@@ -442,7 +480,10 @@ object BilingualAutoCorrectEngine {
                 }
 
             val bnMaxDist = suggestionLevel.maxEditDistance
-            if (primaryBangla.length >= 2 && banglaCoreWords.none { it == primaryBangla }) {
+            if (primaryBangla.length >= 2 &&
+                banglaCoreWords.none { it == primaryBangla } &&
+                !learnedWordFrequencies.containsKey(primaryBangla)
+            ) {
                 val fuzzyMatches = banglaCoreWords
                     .filter { abs(it.length - primaryBangla.length) <= bnMaxDist }
                     .map { it to damerauLevenshtein(primaryBangla, it) }
@@ -463,7 +504,7 @@ object BilingualAutoCorrectEngine {
             }
         }
 
-        // 8. Allow one-tap raw English/Roman fallback while typing in Avro / Avro ইং-বাং mode
+        // 8. Allow one-tap raw English/Roman fallback while typing in Avro / Banglish mode
         if ((isAvro || isAvroEnBn) && rawInputToken.length >= 2 && seen.add(rawInputToken) && suggestions.size < maxResults) {
             suggestions.add(WordSuggestion(text = rawInputToken))
         }

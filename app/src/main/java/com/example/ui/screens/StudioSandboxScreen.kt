@@ -792,12 +792,14 @@ fun StudioSandboxScreen(
                         palette = palette,
                         controller = controller,
                         onVoiceTap = {
-                            if (voiceState is VoiceTypingState.Listening) {
-                                voiceManager.stopListening()
-                            } else if (!hasMicPermission) {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else {
-                                voiceManager.startListening(keyboardState.activeLanguage)
+                            when (voiceState) {
+                                is VoiceTypingState.Listening -> voiceManager.finishListening()
+                                is VoiceTypingState.Transcribing -> voiceManager.stopListening()
+                                else -> if (!hasMicPermission) {
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else {
+                                    voiceManager.startListening(keyboardState.activeLanguage)
+                                }
                             }
                         },
                         onRequestMicPermissionClick = {

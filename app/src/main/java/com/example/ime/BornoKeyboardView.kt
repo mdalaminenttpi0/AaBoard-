@@ -391,6 +391,14 @@ fun BornoKeyboardView(
                         uiState = uiState,
                         palette = effectivePalette,
                         tactile3dEnabled = is3dEnabled,
+                        onSelectAssistantMode = { mode ->
+                            performHaptic()
+                            controller.setAssistantBarMode(mode)
+                        },
+                        onSelectAiWriteMode = { writeMode ->
+                            performHaptic()
+                            controller.selectAiWriteMode(writeMode)
+                        },
                         onSelectSourceLanguage = { lang ->
                             performHaptic()
                             controller.setTranslateSourceLanguage(lang)
@@ -409,7 +417,10 @@ fun BornoKeyboardView(
                         },
                         onPasteLatestClipboard = {
                             performHaptic()
-                            val latest = uiState.clipboardItems.firstOrNull()?.text.orEmpty()
+                            val latest = uiState.clipboardItems
+                                .maxByOrNull { it.timestampMillis }
+                                ?.text
+                                .orEmpty()
                             if (latest.isNotBlank()) {
                                 controller.useTextForTranslate(latest)
                             }
@@ -446,6 +457,19 @@ fun BornoKeyboardView(
                         QuickPhrasesDrawerPanel(
                             palette = effectivePalette,
                             tactile3dEnabled = is3dEnabled,
+                            customPhrases = uiState.customPhrases,
+                            latestClipboardText = uiState.clipboardItems
+                                .maxByOrNull { it.timestampMillis }
+                                ?.text
+                                .orEmpty(),
+                            onSaveClipboardPhrase = {
+                                performHaptic()
+                                controller.saveClipboardAsQuickPhrase()
+                            },
+                            onDeleteCustomPhrase = { phrase ->
+                                performHaptic()
+                                controller.deleteCustomPhrase(phrase)
+                            },
                             onPhraseSelected = { phrase ->
                                 performHaptic()
                                 controller.onQuickPhraseTap(phrase)
@@ -567,6 +591,7 @@ fun BornoKeyboardView(
                     KeyboardPanelMode.EMOJI -> {
                         EmojiDrawerPanel(
                             recentEmojis = uiState.recentEmojis,
+                            activeQuery = uiState.composingRaw.ifBlank { uiState.composingDisplay },
                             palette = effectivePalette,
                             tactile3dEnabled = is3dEnabled,
                             onEmojiSelected = {
@@ -1155,6 +1180,24 @@ private fun VoiceStatusStrip(
                             .clip(CircleShape)
                             .background(palette.accentColor)
                     )
+                    Spacer(Modifier.width(6.dp))
+                    // Live RMS audio level bars so user immediately sees mic input detection
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val level = (voiceState.rmsDb / 12f).coerceIn(0.15f, 1f)
+                        listOf(0.55f, 1.0f, 0.72f).forEach { factor ->
+                            val barHeight = (6f + 12f * level * factor).dp
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(barHeight)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(palette.primaryColor)
+                            )
+                        }
+                    }
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = voiceState.partialText.ifBlank {
@@ -1176,11 +1219,44 @@ private fun VoiceStatusStrip(
                 }
             }
 
+            VoiceTypingState.Transcribing -> {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(palette.primaryColor)
+                    )
+                    Text(
+                        text = if (language == WordLanguage.BN) "ভয়েস লেখা হচ্ছে…" else "Transcribing voice…",
+                        color = palette.keyTextColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = BanglaBodyFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onStop, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Cancel transcribing",
+                        tint = palette.keyTextColor.copy(alpha = 0.75f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
             VoiceTypingState.PermissionRequired -> {
                 Text(
-                    text = "Mic permission required for voice typing",
+                    text = "ভয়েস টাইপিংয়ের জন্য মাইক্রোফোন অনুমতি দিন",
                     color = palette.keyTextColor,
                     fontSize = 12.sp,
+                    fontFamily = BanglaBodyFontFamily,
                     modifier = Modifier.weight(1f)
                 )
                 Box(
@@ -1204,19 +1280,26 @@ private fun VoiceStatusStrip(
                     text = voiceState.message,
                     color = palette.keyTextColor.copy(alpha = 0.9f),
                     fontSize = 12.sp,
+                    fontFamily = BanglaBodyFontFamily,
                     modifier = Modifier.weight(1f),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "Dismiss",
-                    color = palette.primaryColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
+                Box(
                     modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.primaryColor)
                         .clickable { onStop() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "আবার চেষ্টা",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = BanglaBodyFontFamily
+                    )
+                }
             }
 
             VoiceTypingState.Idle -> {}
@@ -2315,6 +2398,7 @@ private fun AlphaKeyboardPanel(
 @Composable
 private fun EmojiDrawerPanel(
     recentEmojis: List<String>,
+    activeQuery: String = "",
     palette: KeyboardThemePalette,
     tactile3dEnabled: Boolean,
     onEmojiSelected: (String) -> Unit,
@@ -2327,6 +2411,9 @@ private fun EmojiDrawerPanel(
     }
     var activeMoodId by remember { mutableStateOf<String?>(null) }
 
+    val contextualMatches = remember(activeQuery) {
+        EmojiSuggestionEngine.searchEmojis(activeQuery, limit = 16)
+    }
     val selectedCategory = EmojiSuggestionEngine.categories.firstOrNull { it.id == selectedCategoryId }
     val activeMood = EmojiSuggestionEngine.moodFilters.firstOrNull { it.id == activeMoodId }
     val isKaomojiGrid = activeMood == null && selectedCategory?.isKaomoji == true
@@ -2337,6 +2424,45 @@ private fun EmojiDrawerPanel(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (contextualMatches.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 5.dp)
+                    .testTag("emoji_contextual_matches"),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(palette.primaryColor.copy(alpha = 0.16f))
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "\"${activeQuery.trim()}\"",
+                        color = palette.primaryColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = BanglaBodyFontFamily,
+                        maxLines = 1
+                    )
+                }
+                contextualMatches.forEach { emoji ->
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.keyBgColor.copy(alpha = 0.72f))
+                            .clickable { onEmojiSelected(emoji) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = emoji, fontSize = 18.sp)
+                    }
+                }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2455,7 +2581,7 @@ private fun EmojiDrawerPanel(
             columns = GridCells.Fixed(if (isKaomojiGrid) 3 else 8),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(146.dp),
+                .height(164.dp),
             horizontalArrangement = Arrangement.spacedBy(if (isKaomojiGrid) 6.dp else 4.dp),
             verticalArrangement = Arrangement.spacedBy(if (isKaomojiGrid) 6.dp else 4.dp)
         ) {

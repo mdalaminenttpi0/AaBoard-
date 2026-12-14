@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -359,12 +360,21 @@ internal fun BanglaVowelsQuickStrip(
 internal fun QuickPhrasesDrawerPanel(
     palette: KeyboardThemePalette,
     tactile3dEnabled: Boolean = true,
+    customPhrases: List<String> = emptyList(),
+    latestClipboardText: String = "",
+    onSaveClipboardPhrase: (() -> Unit)? = null,
+    onDeleteCustomPhrase: ((String) -> Unit)? = null,
     onPhraseSelected: (String) -> Unit,
     onBackToAlpha: () -> Unit
 ) {
+    val myPhrasesTabId = "my_phrases"
     var selectedCategoryId by remember {
-        mutableStateOf(NumberHiddenKeys.quickPhraseCategories.first().id)
+        mutableStateOf(
+            if (customPhrases.isNotEmpty()) myPhrasesTabId
+            else NumberHiddenKeys.quickPhraseCategories.first().id
+        )
     }
+    val isMyPhrasesSelected = selectedCategoryId == myPhrasesTabId
     val activeCategory = NumberHiddenKeys.quickPhraseCategories.firstOrNull {
         it.id == selectedCategoryId
     } ?: NumberHiddenKeys.quickPhraseCategories.first()
@@ -394,8 +404,34 @@ internal fun QuickPhrasesDrawerPanel(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // User's own saved quick phrases tab
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isMyPhrasesSelected) palette.primaryColor else palette.specialKeyBgColor)
+                        .then(
+                            if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(8.dp)) else Modifier
+                        )
+                        .clickable { selectedCategoryId = myPhrasesTabId }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .testTag("phrase_cat_my_phrases")
+                ) {
+                    val myLabel = if (customPhrases.isNotEmpty()) {
+                        "আমার বাক্য (${customPhrases.size})"
+                    } else {
+                        "আমার বাক্য"
+                    }
+                    Text(
+                        text = myLabel,
+                        color = if (isMyPhrasesSelected) Color.White else palette.keyTextColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = BanglaBodyFontFamily
+                    )
+                }
+
                 NumberHiddenKeys.quickPhraseCategories.forEach { cat ->
-                    val selected = cat.id == activeCategory.id
+                    val selected = !isMyPhrasesSelected && cat.id == activeCategory.id
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -419,44 +455,161 @@ internal fun QuickPhrasesDrawerPanel(
             }
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(172.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            items(activeCategory.phrases) { phrase ->
+        if (isMyPhrasesSelected) {
+            val cleanClip = latestClipboardText.trim().replace("\n", " ")
+            if (cleanClip.isNotEmpty() && onSaveClipboardPhrase != null) {
+                val alreadySaved = customPhrases.any { it.equals(cleanClip, ignoreCase = true) }
+                if (!alreadySaved) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 5.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.primaryColor.copy(alpha = 0.14f))
+                            .border(1.dp, palette.primaryColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .clickable { onSaveClipboardPhrase() }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .testTag("save_clipboard_as_phrase_btn"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Save clipboard as quick phrase",
+                            tint = palette.primaryColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "ক্লিপবোর্ড সেভ করুন: \"$cleanClip\"",
+                            color = palette.keyTextColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = BanglaBodyFontFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            if (customPhrases.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(144.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            keycapFaceBrush(
-                                baseColor = palette.keyBgColor,
-                                isLight = palette.isLight,
-                                pressed = false,
-                                primaryColor = palette.primaryColor,
-                                enabled3d = tactile3dEnabled
-                            )
-                        )
-                        .border(
-                            1.dp,
-                            if (tactile3dEnabled) chipRim else palette.primaryColor.copy(alpha = 0.16f),
-                            RoundedCornerShape(10.dp)
-                        )
-                        .clickable { onPhraseSelected(phrase) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("quick_phrase_item")
+                        .background(palette.keyBgColor.copy(alpha = 0.55f))
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = phrase,
-                        color = palette.keyTextColor,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = BanglaBodyFontFamily,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = "কোনো কাস্টম বাক্য সেভ করা নেই। যেকোনো লেখা কপি করে এখান থেকে ১ ট্যাপে সেভ করুন।",
+                        color = palette.keyTextColor.copy(alpha = 0.72f),
+                        fontSize = 12.sp,
+                        fontFamily = BanglaBodyFontFamily
                     )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(146.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    items(customPhrases, key = { it }) { phrase ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    keycapFaceBrush(
+                                        baseColor = palette.keyBgColor,
+                                        isLight = palette.isLight,
+                                        pressed = false,
+                                        primaryColor = palette.primaryColor,
+                                        enabled3d = tactile3dEnabled
+                                    )
+                                )
+                                .border(
+                                    1.dp,
+                                    if (tactile3dEnabled) chipRim else palette.primaryColor.copy(alpha = 0.16f),
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { onPhraseSelected(phrase) }
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                                .testTag("custom_phrase_item"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = phrase,
+                                color = palette.keyTextColor,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = BanglaBodyFontFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (onDeleteCustomPhrase != null) {
+                                IconButton(
+                                    onClick = { onDeleteCustomPhrase(phrase) },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("delete_custom_phrase_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Delete saved phrase",
+                                        tint = palette.keyTextColor.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(172.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                items(activeCategory.phrases) { phrase ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                keycapFaceBrush(
+                                    baseColor = palette.keyBgColor,
+                                    isLight = palette.isLight,
+                                    pressed = false,
+                                    primaryColor = palette.primaryColor,
+                                    enabled3d = tactile3dEnabled
+                                )
+                            )
+                            .border(
+                                1.dp,
+                                if (tactile3dEnabled) chipRim else palette.primaryColor.copy(alpha = 0.16f),
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onPhraseSelected(phrase) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("quick_phrase_item")
+                    ) {
+                        Text(
+                            text = phrase,
+                            color = palette.keyTextColor,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = BanglaBodyFontFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

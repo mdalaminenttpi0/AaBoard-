@@ -55,6 +55,12 @@ class KeyboardLocalCache private constructor(context: Context) {
     private val _recentEmojis = MutableStateFlow(loadRecentEmojisFromPrefs())
     val recentEmojis: StateFlow<List<String>> = _recentEmojis.asStateFlow()
 
+    private val _learnedWords = MutableStateFlow(loadLearnedWordsFromPrefs())
+    val learnedWords: StateFlow<Map<String, Int>> = _learnedWords.asStateFlow()
+
+    private val _customPhrases = MutableStateFlow(loadCustomPhrasesFromPrefs())
+    val customPhrases: StateFlow<List<String>> = _customPhrases.asStateFlow()
+
     init {
         seedStarterLocalDictionaryIfEmpty()
         seedStarterClipboardIfEmpty()
@@ -140,6 +146,54 @@ class KeyboardLocalCache private constructor(context: Context) {
         val arr = JSONArray()
         updated.forEach { arr.put(it) }
         prefs.edit().putString(KEY_RECENT_EMOJIS_JSON, arr.toString()).apply()
+    }
+
+    /**
+     * Automatically learns words typed by the user and boosts frequently used words in suggestions.
+     */
+    fun recordLearnedWord(rawWord: String) {
+        val clean = rawWord.trim().trim('.', '।', ',', '!', '?', ';', ':', '"', '\'', '(', ')')
+        if (clean.length < 2 || clean.length > 36 || clean.any { it.isWhitespace() }) return
+        if (!clean.any { it.isLetter() || it in '\u0980'..'\u09FF' }) return
+        val key = if (clean.any { it in '\u0980'..'\u09FF' }) clean else clean.lowercase()
+        val nextMap = LinkedHashMap(_learnedWords.value)
+        nextMap[key] = ((nextMap[key] ?: 0) + 1).coerceAtMost(10_000)
+        val trimmed = if (nextMap.size > MAX_LEARNED_WORDS) {
+            nextMap.entries
+                .sortedByDescending { it.value }
+                .take(MAX_LEARNED_WORDS)
+                .associate { it.key to it.value }
+        } else {
+            nextMap
+        }
+        _learnedWords.value = trimmed
+        val obj = JSONObject()
+        trimmed.forEach { (w, freq) -> obj.put(w, freq) }
+        prefs.edit().putString(KEY_LEARNED_WORDS_JSON, obj.toString()).apply()
+    }
+
+    fun clearLearnedWords() {
+        _learnedWords.value = emptyMap()
+        prefs.edit().remove(KEY_LEARNED_WORDS_JSON).apply()
+    }
+
+    fun addCustomPhrase(rawPhrase: String): Boolean {
+        val clean = rawPhrase.trim()
+        if (clean.isEmpty()) return false
+        val updated = (listOf(clean) + _customPhrases.value.filterNot { it == clean }).take(MAX_CUSTOM_PHRASES)
+        _customPhrases.value = updated
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_CUSTOM_PHRASES_JSON, arr.toString()).apply()
+        return true
+    }
+
+    fun deleteCustomPhrase(phrase: String) {
+        val updated = _customPhrases.value.filterNot { it == phrase }
+        _customPhrases.value = updated
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_CUSTOM_PHRASES_JSON, arr.toString()).apply()
     }
 
     fun addClipboardText(rawText: String, pinned: Boolean = false) {
@@ -500,6 +554,38 @@ class KeyboardLocalCache private constructor(context: Context) {
         }
     }
 
+    private fun loadLearnedWordsFromPrefs(): Map<String, Int> {
+        val raw = prefs.getString(KEY_LEARNED_WORDS_JSON, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val result = LinkedHashMap<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val freq = obj.optInt(k, 1)
+                if (k.isNotBlank() && freq > 0) result[k] = freq
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun loadCustomPhrasesFromPrefs(): List<String> {
+        val raw = prefs.getString(KEY_CUSTOM_PHRASES_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun saveClipboardHistory(items: List<ClipboardItem>) {
         val arr = JSONArray()
         items.forEach { item ->
@@ -646,8 +732,12 @@ class KeyboardLocalCache private constructor(context: Context) {
         private const val KEY_CLIPBOARD_JSON = "clipboard_json"
         private const val KEY_CLIPBOARD_SEEDED = "clipboard_seeded_v1"
         private const val KEY_RECENT_EMOJIS_JSON = "recent_emojis_json"
+        private const val KEY_LEARNED_WORDS_JSON = "learned_words_json"
+        private const val KEY_CUSTOM_PHRASES_JSON = "custom_phrases_json"
         private const val MAX_CLIPBOARD_ITEMS = 20
         private const val MAX_RECENT_EMOJIS = 24
+        private const val MAX_LEARNED_WORDS = 250
+        private const val MAX_CUSTOM_PHRASES = 30
         private val DEFAULT_RECENT_EMOJIS = listOf(
             "😊", "😂", "❤️", "🙏", "👍", "🔥", "🎉", "😍",
             "🥰", "✨", "🇧🇩", "🤲", "🌙", "💯", "🤝", "😎"

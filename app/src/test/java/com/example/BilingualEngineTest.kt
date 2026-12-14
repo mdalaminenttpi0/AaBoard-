@@ -393,12 +393,19 @@ class BilingualEngineTest {
     }
 
     @Test
-    fun emojiEngine_exposesNineCategoriesIncludingKaomojiAndMoodFilters() {
-        assertEquals(9, EmojiSuggestionEngine.categories.size)
+    fun emojiEngine_exposesTwelveCategories850PlusEmojisAndTenMoodFilters() {
+        assertEquals(12, EmojiSuggestionEngine.categories.size)
+        assertTrue(EmojiSuggestionEngine.totalEmojiCount >= 800)
         assertTrue(EmojiSuggestionEngine.categories.any { it.id == "kaomoji" && it.isKaomoji && it.emojis.contains("(◕‿◕)") })
         assertTrue(EmojiSuggestionEngine.categories.any { it.id == "hearts" && it.emojis.contains("❤️‍🔥") })
-        assertEquals(6, EmojiSuggestionEngine.moodFilters.size)
+        assertTrue(EmojiSuggestionEngine.categories.any { it.id == "travel" && it.emojis.contains("✈️") })
+        assertTrue(EmojiSuggestionEngine.categories.any { it.id == "activities" && it.emojis.contains("🏏") })
+        assertTrue(EmojiSuggestionEngine.categories.any { it.id == "symbols" && it.emojis.contains("💯") })
+        assertEquals(10, EmojiSuggestionEngine.moodFilters.size)
         assertTrue(EmojiSuggestionEngine.moodFilters.any { it.id == "bangla" && it.emojis.contains("🇧🇩") })
+        assertTrue(EmojiSuggestionEngine.moodFilters.any { it.id == "nature" && it.emojis.contains("🦋") })
+        assertTrue(EmojiSuggestionEngine.moodFilters.any { it.id == "work" && it.emojis.contains("💼") })
+        assertTrue(EmojiSuggestionEngine.moodFilters.any { it.id == "travel" && it.emojis.contains("✈️") })
     }
 
     @Test
@@ -428,6 +435,27 @@ class BilingualEngineTest {
                 WordLanguage.EN
             )
         )
+
+        // Failover plan: locale error (12) steps to next locale on same provider; client error (5) jumps to next provider
+        val providers = listOf(
+            com.example.ime.RecognizerProvider.SystemDefault,
+            com.example.ime.RecognizerProvider.OnDevice
+        )
+        val plan = com.example.ime.VoiceTypingManager.buildAttemptPlan(
+            providers = providers,
+            locales = com.example.ime.VoiceTypingManager.localesFor(WordLanguage.BN)
+        )
+        assertEquals(4, plan.size)
+        assertEquals(1, com.example.ime.VoiceTypingManager.nextAttemptIndexAfterError(plan, 0, 12))
+        assertEquals(2, com.example.ime.VoiceTypingManager.nextAttemptIndexAfterError(plan, 0, android.speech.SpeechRecognizer.ERROR_CLIENT))
+
+        // Audio fallback WAV encoder produces valid RIFF/WAVE header + PCM payload
+        val wav = com.example.ime.VoiceAudioFallbackTranscriber.encodePcm16ToWav(ByteArray(320))
+        assertEquals(364, wav.size)
+        assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
+        assertTrue(com.example.ime.VoiceAudioFallbackTranscriber.buildAudioPrompt(WordLanguage.BN).contains("Bangla"))
+        assertTrue(com.example.ime.VoiceAudioFallbackTranscriber.buildAudioPrompt(WordLanguage.EN).contains("English"))
     }
 
     @Test
@@ -486,6 +514,65 @@ class BilingualEngineTest {
                 listOf(darkCustom)
             ).isLight
         )
+    }
+
+    @Test
+    fun upgradedSmartTypingHelpersEmojiSearchAndAiPrompts_workCorrectly() {
+        // 1. Live word case-cycling: hello -> Hello -> HELLO -> hello
+        assertEquals("Hello", com.example.engine.SmartTypingHelpers.cycleWordCase("hello"))
+        assertEquals("HELLO", com.example.engine.SmartTypingHelpers.cycleWordCase("Hello"))
+        assertEquals("hello", com.example.engine.SmartTypingHelpers.cycleWordCase("HELLO"))
+        assertEquals("A", com.example.engine.SmartTypingHelpers.cycleWordCase("a"))
+        assertEquals("a", com.example.engine.SmartTypingHelpers.cycleWordCase("A"))
+
+        // 2. Dynamic /date, /time, /day slash triggers in English and Bangla
+        val fixedMillis = 1_735_689_600_000L // 2025-01-01T00:00:00Z
+        val dateEn = com.example.engine.SmartTypingHelpers.dynamicSuggestionsFor("/date", "/date", WordLanguage.EN, fixedMillis)
+        assertTrue(dateEn.isNotEmpty())
+        assertTrue(dateEn.any { it.text.contains("2025") || it.text.contains("2024") })
+        assertTrue(dateEn.any { it.text.any { ch -> ch in '০'..'৯' } })
+
+        val timeBn = com.example.engine.SmartTypingHelpers.dynamicSuggestionsFor("/somoy", "/সময়", WordLanguage.BN, fixedMillis)
+        assertTrue(timeBn.isNotEmpty())
+        assertTrue(timeBn.first().text.any { it in '০'..'৯' })
+
+        val dayBn = com.example.engine.SmartTypingHelpers.dynamicSuggestionsFor("/day", "/দায়", WordLanguage.BN, fixedMillis)
+        assertTrue(dayBn.any { it.text.endsWith("বার") })
+
+        // 3. Bilingual emoji search (English, Bangla, Romanized Avro)
+        assertTrue(EmojiSuggestionEngine.searchEmojis("love").contains("❤️"))
+        assertTrue(EmojiSuggestionEngine.searchEmojis("বৃষ্টি").contains("🌧️"))
+        assertTrue(EmojiSuggestionEngine.searchEmojis("cha").contains("☕"))
+        assertTrue(EmojiSuggestionEngine.searchEmojis("প্রকৃতি").contains("🦋"))
+        assertTrue(EmojiSuggestionEngine.searchEmojis("").isEmpty())
+
+        // 4. Auto-learning frequency boost in BilingualAutoCorrectEngine
+        val learnedFreq = mapOf("aaKeyboardPro" to 5, "কিবোর্ডপ্রো" to 4)
+        val enLearned = BilingualAutoCorrectEngine.suggestEnglish(
+            rawToken = "aaKey",
+            previousWord = null,
+            cloudEntries = emptyList(),
+            autoCorrectEnabled = true,
+            learnedWordFrequencies = learnedFreq
+        )
+        assertTrue(enLearned.any { it.text == "aaKeyboardPro" })
+        val bnLearned = BilingualAutoCorrectEngine.suggestBangla(
+            rawInputToken = "কিবোর্ড",
+            transliteratedToken = "কিবোর্ড",
+            previousWord = null,
+            cloudEntries = emptyList(),
+            isAvro = false,
+            autoCorrectEnabled = true,
+            learnedWordFrequencies = learnedFreq
+        )
+        assertTrue(bnLearned.any { it.text == "কিবোর্ডপ্রো" })
+
+        // 5. All 6 AI Write modes produce non-empty prompts containing the source text
+        com.example.engine.AiWriteMode.entries.forEach { mode ->
+            val prompt = com.example.engine.FirebaseGeminiTranslator.buildRewritePrompt("আমি আজ আসতে পারব না", mode)
+            assertTrue(prompt.contains("আমি আজ আসতে পারব না"))
+            assertTrue(prompt.contains("Text:"))
+        }
     }
 }
 

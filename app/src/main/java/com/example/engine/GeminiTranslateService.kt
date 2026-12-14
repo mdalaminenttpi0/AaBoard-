@@ -40,6 +40,48 @@ enum class TranslateLanguage(
     }
 }
 
+enum class AssistantBarMode(val label: String) {
+    TRANSLATE("অনুবাদ"),
+    AI_WRITE("AI রাইট")
+}
+
+enum class AiWriteMode(
+    val id: String,
+    val label: String,
+    val promptInstruction: String
+) {
+    FIX_GRAMMAR(
+        id = "fix_grammar",
+        label = "শুদ্ধ",
+        promptInstruction = "Fix all spelling, grammar, and punctuation mistakes in the same language as the input (preserve Bangla or English faithfully). Keep the original meaning and tone."
+    ),
+    POLITE(
+        id = "polite",
+        label = "ভদ্র",
+        promptInstruction = "Rewrite the text in a polite, respectful, and formal tone in the same language as the input."
+    ),
+    CONCISE(
+        id = "concise",
+        label = "সংক্ষিপ্ত",
+        promptInstruction = "Rewrite the text to be short, clear, and concise in the same language as the input without losing key meaning."
+    ),
+    EXPAND(
+        id = "expand",
+        label = "বিস্তারিত",
+        promptInstruction = "Expand the short draft into a clear, natural, well-structured message in the same language as the input."
+    ),
+    SMART_REPLY(
+        id = "smart_reply",
+        label = "রিপ্লাই",
+        promptInstruction = "Write a natural, polite, ready-to-send reply to the input message in the same language as the input."
+    ),
+    FRIENDLY_EMOJI(
+        id = "friendly_emoji",
+        label = "বন্ধুসুলভ",
+        promptInstruction = "Rewrite the text in a warm, friendly, conversational tone in the same language and add 1-2 fitting natural emojis."
+    )
+}
+
 sealed interface TranslateUiState {
     data object Idle : TranslateUiState
     data object Loading : TranslateUiState
@@ -54,6 +96,13 @@ interface GeminiTranslator {
         sourceLanguage: TranslateLanguage,
         targetLanguage: TranslateLanguage
     ): Flow<TranslateUiState>
+
+    fun rewriteStream(
+        sourceText: String,
+        mode: AiWriteMode
+    ): Flow<TranslateUiState> = flow {
+        emit(TranslateUiState.Error("AI writing service unavailable."))
+    }
 }
 
 class FirebaseGeminiTranslator : GeminiTranslator {
@@ -68,7 +117,20 @@ class FirebaseGeminiTranslator : GeminiTranslator {
         )
     }
 
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+    private val rewriteSystemInstruction = content {
+        text(
+            "You are a fast, expert Bangla and English keyboard writing assistant. " +
+                "Follow the requested writing transformation accurately. " +
+                "Output ONLY the final transformed text — no quotes, no preamble, no explanations, " +
+                "and no markdown formatting."
+        )
+    }
+
+    private fun createModel(
+        modelName: String,
+        level: ThinkingLevel,
+        instruction: com.google.firebase.ai.type.Content = sharedSystemInstruction
+    ): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
@@ -76,16 +138,24 @@ class FirebaseGeminiTranslator : GeminiTranslator {
                     thinkingLevel = level
                 }
             },
-            systemInstruction = sharedSystemInstruction
+            systemInstruction = instruction
         )
 
     private val primaryModel by lazy {
         // gemini-4-hydrogen requires ThinkingLevel.LOW or higher (MINIMAL fails HTTP 400).
-        createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+        createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW, instruction = sharedSystemInstruction)
     }
 
     private val fallbackModel by lazy {
-        createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+        createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL, instruction = sharedSystemInstruction)
+    }
+
+    private val rewritePrimaryModel by lazy {
+        createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW, instruction = rewriteSystemInstruction)
+    }
+
+    private val rewriteFallbackModel by lazy {
+        createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL, instruction = rewriteSystemInstruction)
     }
 
     override fun translateStream(
@@ -109,7 +179,7 @@ class FirebaseGeminiTranslator : GeminiTranslator {
         emit(TranslateUiState.Loading)
 
         try {
-            val translated = runWithFallback { model ->
+            val translated = runWithFallback(primaryModel, fallbackModel) { model ->
                 val accumulatedText = StringBuilder()
                 model.generateContentStream(prompt).collect { chunk ->
                     val delta = chunk.text
@@ -160,6 +230,52 @@ class FirebaseGeminiTranslator : GeminiTranslator {
         }
     }
 
+    override fun rewriteStream(
+        sourceText: String,
+        mode: AiWriteMode
+    ): Flow<TranslateUiState> = flow {
+        val trimmed = sourceText.trim()
+        if (trimmed.isEmpty()) {
+            emit(TranslateUiState.Idle)
+            return@flow
+        }
+
+        val prompt = buildRewritePrompt(trimmed, mode)
+        emit(TranslateUiState.Loading)
+
+        try {
+            val rewritten = runWithFallback(rewritePrimaryModel, rewriteFallbackModel) { model ->
+                val accumulatedText = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        accumulatedText.append(delta)
+                        emit(TranslateUiState.Streaming(accumulatedText.toString()))
+                    }
+                }
+                accumulatedText.toString().trim()
+            }
+
+            if (rewritten.isNotBlank()) {
+                emit(TranslateUiState.Success(rewritten))
+            } else {
+                emit(TranslateUiState.Error("AI থেকে কোনো উত্তর পাওয়া যায়নি। আবার চেষ্টা করুন।"))
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "AI rewrite timed out after fallback attempt", e)
+            emit(TranslateUiState.Error("সময় শেষ হয়েছে। আবার চেষ্টা করুন।"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Firebase AI rewrite failed", e)
+            emit(
+                TranslateUiState.Error(
+                    e.localizedMessage ?: "AI রাইটিং ব্যর্থ হয়েছে। ইন্টারনেট সংযোগ পরীক্ষা করুন।"
+                )
+            )
+        }
+    }
+
     private suspend fun translateViaPublicHttps(
         text: String,
         sourceLanguage: TranslateLanguage,
@@ -196,10 +312,12 @@ class FirebaseGeminiTranslator : GeminiTranslator {
     }
 
     private suspend fun <T> runWithFallback(
+        primary: GenerativeModel = primaryModel,
+        fallback: GenerativeModel = fallbackModel,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
@@ -211,7 +329,7 @@ class FirebaseGeminiTranslator : GeminiTranslator {
             }
             Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -259,6 +377,13 @@ class FirebaseGeminiTranslator : GeminiTranslator {
                 "Source language: ${sourceLanguage.promptName}"
             }
             return "$sourceClause. Translate the following text into ${targetLanguage.promptName}:\n\n$text"
+        }
+
+        fun buildRewritePrompt(
+            text: String,
+            mode: AiWriteMode
+        ): String {
+            return "${mode.promptInstruction}\n\nText:\n$text"
         }
 
         fun defaultTargetForKeyboardLanguage(lang: WordLanguage): TranslateLanguage {

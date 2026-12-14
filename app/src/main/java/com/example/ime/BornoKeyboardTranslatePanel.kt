@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -40,19 +41,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.KeyboardThemePalette
+import com.example.engine.AiWriteMode
+import com.example.engine.AssistantBarMode
 import com.example.engine.TranslateLanguage
 import com.example.engine.TranslateUiState
 import com.example.ui.theme.BanglaBodyFontFamily
 
 /**
- * Compact Gboard-style Live Translate Bar displayed ABOVE the active keyboard keys
- * so users can type directly in English/Avro/Bijoy and watch live translations before inserting into Messages.
+ * Compact Gboard-style Live Translate & AI Smart Rewrite Bar displayed ABOVE the active keyboard keys
+ * so users can translate live or polish/proofread/reply in Bangla & English before inserting.
  */
 @Composable
 internal fun InKeyboardTranslateBar(
     uiState: KeyboardUiState,
     palette: KeyboardThemePalette,
     tactile3dEnabled: Boolean,
+    onSelectAssistantMode: (AssistantBarMode) -> Unit,
+    onSelectAiWriteMode: (AiWriteMode) -> Unit,
     onSelectSourceLanguage: (TranslateLanguage) -> Unit,
     onSelectTargetLanguage: (TranslateLanguage) -> Unit,
     onSwapLanguages: () -> Unit,
@@ -86,7 +91,8 @@ internal fun InKeyboardTranslateBar(
             .testTag("ime_translate_panel"),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // Row 1: Close | Source -> Swap -> Target | Quick Target Chips
+        // Row 1: Close | Mode Pill (অনুবাদ / AI রাইট) | Language Controls OR AI Write Mode Chips
+        val isAiWrite = uiState.assistantBarMode == AssistantBarMode.AI_WRITE
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -109,85 +115,152 @@ internal fun InKeyboardTranslateBar(
                 )
             }
 
-            // Source language cycle button
-            Box(
-                modifier = Modifier
-                    .height(28.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(palette.specialKeyBgColor)
-                    .then(
-                        if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(7.dp)) else Modifier
-                    )
-                    .clickable {
-                        val cycleOrder = listOf(
-                            TranslateLanguage.AUTO,
-                            TranslateLanguage.ENGLISH,
-                            TranslateLanguage.BANGLA,
-                            TranslateLanguage.ARABIC,
-                            TranslateLanguage.HINDI
-                        )
-                        val idx = cycleOrder.indexOf(sourceLang)
-                        onSelectSourceLanguage(cycleOrder[(idx + 1) % cycleOrder.size])
-                    }
-                    .padding(horizontal = 8.dp)
-                    .testTag("ime_translate_source_chip"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = sourceLang.nativeLabel,
-                    color = palette.keyTextColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = BanglaBodyFontFamily,
-                    maxLines = 1
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(palette.primaryColor.copy(alpha = 0.22f))
-                    .clickable { onSwapLanguages() }
-                    .testTag("ime_translate_swap_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.SwapHoriz,
-                    contentDescription = "Swap languages",
-                    tint = palette.accentColor,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-
-            // Scrollable Target Language chips (compact)
+            // Compact 2-mode pill: Translate | AI Write
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.specialKeyBgColor)
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TranslateLanguage.targetLanguages.forEach { lang ->
-                    val selected = lang == targetLang
+                AssistantBarMode.entries.forEach { mode ->
+                    val selected = uiState.assistantBarMode == mode
                     Box(
                         modifier = Modifier
-                            .height(28.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) palette.primaryColor else palette.keyBgColor.copy(alpha = 0.85f))
-                            .clickable { onSelectTargetLanguage(lang) }
-                            .padding(horizontal = 7.dp)
-                            .testTag("ime_translate_lang_${lang.code}"),
+                            .height(24.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selected) palette.primaryColor else Color.Transparent)
+                            .clickable { onSelectAssistantMode(mode) }
+                            .padding(horizontal = 6.dp)
+                            .testTag("ime_assistant_mode_${mode.name.lowercase()}"),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = lang.nativeLabel,
-                            color = if (selected) Color.White else palette.keyTextColor,
+                            text = mode.label,
+                            color = if (selected) Color.White else palette.keyTextColor.copy(alpha = 0.78f),
                             fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = FontWeight.Bold,
                             fontFamily = BanglaBodyFontFamily,
                             maxLines = 1
                         )
+                    }
+                }
+            }
+
+            if (isAiWrite) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AiWriteMode.entries.forEach { mode ->
+                        val selected = uiState.aiWriteMode == mode
+                        Box(
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (selected) palette.accentColor else palette.keyBgColor.copy(alpha = 0.85f))
+                                .clickable { onSelectAiWriteMode(mode) }
+                                .padding(horizontal = 8.dp)
+                                .testTag("ime_ai_write_mode_${mode.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.label,
+                                color = if (selected) Color.White else palette.keyTextColor,
+                                fontSize = 10.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontFamily = BanglaBodyFontFamily,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Source language cycle button
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(palette.specialKeyBgColor)
+                        .then(
+                            if (tactile3dEnabled) Modifier.border(1.dp, chipRim, RoundedCornerShape(7.dp)) else Modifier
+                        )
+                        .clickable {
+                            val cycleOrder = listOf(
+                                TranslateLanguage.AUTO,
+                                TranslateLanguage.ENGLISH,
+                                TranslateLanguage.BANGLA,
+                                TranslateLanguage.ARABIC,
+                                TranslateLanguage.HINDI
+                            )
+                            val idx = cycleOrder.indexOf(sourceLang)
+                            onSelectSourceLanguage(cycleOrder[(idx + 1) % cycleOrder.size])
+                        }
+                        .padding(horizontal = 7.dp)
+                        .testTag("ime_translate_source_chip"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = sourceLang.nativeLabel,
+                        color = palette.keyTextColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = BanglaBodyFontFamily,
+                        maxLines = 1
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(palette.primaryColor.copy(alpha = 0.22f))
+                        .clickable { onSwapLanguages() }
+                        .testTag("ime_translate_swap_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SwapHoriz,
+                        contentDescription = "Swap languages",
+                        tint = palette.accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+
+                // Scrollable Target Language chips (compact)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TranslateLanguage.targetLanguages.forEach { lang ->
+                        val selected = lang == targetLang
+                        Box(
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (selected) palette.primaryColor else palette.keyBgColor.copy(alpha = 0.85f))
+                                .clickable { onSelectTargetLanguage(lang) }
+                                .padding(horizontal = 7.dp)
+                                .testTag("ime_translate_lang_${lang.code}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = lang.nativeLabel,
+                                color = if (selected) Color.White else palette.keyTextColor,
+                                fontSize = 10.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontFamily = BanglaBodyFontFamily,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -206,7 +279,7 @@ internal fun InKeyboardTranslateBar(
         ) {
             Text(
                 text = if (uiState.translateSourceText.isBlank()) {
-                    "এখানে অনুবাদের জন্য টাইপ করুন…"
+                    if (isAiWrite) "এখানে লেখা দিন বা এডিটর থেকে নিন…" else "এখানে অনুবাদের জন্য টাইপ করুন…"
                 } else {
                     "${uiState.translateSourceText}│"
                 },
@@ -226,8 +299,8 @@ internal fun InKeyboardTranslateBar(
 
             if (uiState.translateSourceText.isNotBlank()) {
                 SmallTranslateChip(
-                    label = "অনুবাদ",
-                    icon = Icons.Default.Translate,
+                    label = if (isAiWrite) uiState.aiWriteMode.label else "অনুবাদ",
+                    icon = if (isAiWrite) Icons.Default.AutoFixHigh else Icons.Default.Translate,
                     palette = palette,
                     highlighted = true,
                     tag = "ime_translate_go_button",
@@ -288,7 +361,11 @@ internal fun InKeyboardTranslateBar(
                         color = palette.accentColor
                     )
                     Text(
-                        text = "${targetLang.nativeLabel}-এ অনুবাদ হচ্ছে…",
+                        text = if (isAiWrite) {
+                            "AI '${uiState.aiWriteMode.label}' তৈরি হচ্ছে…"
+                        } else {
+                            "${targetLang.nativeLabel}-এ অনুবাদ হচ্ছে…"
+                        },
                         color = palette.keyTextColor.copy(alpha = 0.85f),
                         fontSize = 11.sp,
                         fontFamily = BanglaBodyFontFamily

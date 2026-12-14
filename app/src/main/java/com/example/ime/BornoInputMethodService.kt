@@ -208,12 +208,14 @@ class BornoInputMethodService : InputMethodService(),
                 val cachedBackground by cache.backgroundConfig.collectAsState()
                 val cachedErgonomics by cache.ergonomicsConfig.collectAsState()
                 val cachedClipboard by cache.clipboardHistory.collectAsState()
+                val cachedCustomPhrases by cache.customPhrases.collectAsState()
                 LaunchedEffect(
                     cachedSettings,
                     cachedCustomThemes,
                     cachedBackground,
                     cachedErgonomics,
-                    cachedClipboard
+                    cachedClipboard,
+                    cachedCustomPhrases
                 ) {
                     controller.syncFromCache()
                 }
@@ -226,17 +228,19 @@ class BornoInputMethodService : InputMethodService(),
                     controller = controller,
                     applyNavigationInsets = true,
                     onVoiceTap = {
-                        if (voiceState is VoiceTypingState.Listening) {
-                            voiceManager.stopListening()
-                        } else if (!voiceManager.hasMicPermission()) {
-                            voiceManager.startListening(uiState.activeLanguage)
-                            val intent = Intent(this@BornoInputMethodService, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                putExtra(EXTRA_REQUEST_MIC_PERMISSION, true)
+                        when (voiceState) {
+                            is VoiceTypingState.Listening -> voiceManager.finishListening()
+                            is VoiceTypingState.Transcribing -> voiceManager.stopListening()
+                            else -> if (!voiceManager.hasMicPermission()) {
+                                voiceManager.startListening(uiState.activeLanguage)
+                                val intent = Intent(this@BornoInputMethodService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    putExtra(EXTRA_REQUEST_MIC_PERMISSION, true)
+                                }
+                                startActivity(intent)
+                            } else {
+                                voiceManager.startListening(uiState.activeLanguage)
                             }
-                            startActivity(intent)
-                        } else {
-                            voiceManager.startListening(uiState.activeLanguage)
                         }
                     },
                     onRequestMicPermissionClick = {
