@@ -1,14 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
-import android.speech.RecognizerIntent
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -93,7 +91,6 @@ import com.example.ime.BornoKeyboardView
 import com.example.ime.KeyboardController
 import com.example.ime.KeyboardPanelMode
 import com.example.ime.KeyboardTextTarget
-import com.example.ime.VoiceInputActivity
 import com.example.ime.VoiceTypingManager
 import com.example.ime.VoiceTypingState
 import com.example.ui.BornoStudioViewModel
@@ -280,23 +277,6 @@ fun StudioSandboxScreen(
     val voiceManager = remember(context) {
         VoiceTypingManager(context.applicationContext) { recognized ->
             controller.onVoiceResult(recognized)
-        }
-    }
-
-    val voiceActivityLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val matches = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                .orEmpty()
-            val best = VoiceTypingManager.pickBestMatchingTranscript(
-                candidates = matches,
-                requestedLanguage = controller.uiState.value.activeLanguage
-            )
-            if (!best.isNullOrBlank()) {
-                controller.onVoiceResult(best)
-            }
         }
     }
 
@@ -812,28 +792,15 @@ fun StudioSandboxScreen(
                         palette = palette,
                         controller = controller,
                         onVoiceTap = {
-                            when (voiceState) {
+                            when (val current = voiceState) {
                                 is VoiceTypingState.Listening -> voiceManager.finishListening()
-                                is VoiceTypingState.Transcribing -> voiceManager.stopListening()
+                                is VoiceTypingState.LoadingModel -> voiceManager.stopListening()
+                                is VoiceTypingState.DownloadingModel -> voiceManager.cancelActiveDownload(current.language)
                                 else -> {
-                                    val speechIntent = VoiceInputActivity.buildBestSpeechActivityIntent(
-                                        context = context,
-                                        language = keyboardState.activeLanguage
-                                    )
-                                    val launchedActivity = if (speechIntent != null) {
-                                        runCatching {
-                                            voiceActivityLauncher.launch(speechIntent)
-                                            true
-                                        }.getOrDefault(false)
+                                    if (!hasMicPermission) {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     } else {
-                                        false
-                                    }
-                                    if (!launchedActivity) {
-                                        if (!hasMicPermission) {
-                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        } else {
-                                            voiceManager.startListening(keyboardState.activeLanguage)
-                                        }
+                                        voiceManager.startListening(keyboardState.activeLanguage)
                                     }
                                 }
                             }
@@ -853,6 +820,15 @@ fun StudioSandboxScreen(
                                 cm?.setPrimaryClip(ClipData.newPlainText("AA keyboard Translation", translated))
                             }
                             viewModel.addClipboardText(translated)
+                        },
+                        onDownloadVoiceModelClick = { lang ->
+                            voiceManager.downloadModelAndListen(lang)
+                        },
+                        onCancelVoiceDownloadClick = { lang ->
+                            voiceManager.cancelActiveDownload(lang)
+                        },
+                        onDismissVoiceStatusClick = {
+                            voiceManager.dismissError()
                         }
                     )
                 }

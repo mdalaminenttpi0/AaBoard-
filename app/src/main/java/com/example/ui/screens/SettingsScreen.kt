@@ -25,14 +25,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -62,6 +68,9 @@ import com.example.data.KeyboardLanguageOption
 import com.example.data.KeyboardSettings
 import com.example.data.OneHandedMode
 import com.example.data.SuggestionCorrectionLevel
+import com.example.data.WordLanguage
+import com.example.ime.OfflineModelDownloadState
+import com.example.ime.OfflineVoiceModelManager
 import com.example.ui.BornoStudioViewModel
 import com.example.ui.theme.BanglaBodyFontFamily
 import com.example.ui.auth.onGoogleSignInClicked
@@ -81,6 +90,8 @@ fun SettingsScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val hideConfig by viewModel.hideConfig.collectAsState()
     val ergonomicsConfig by viewModel.ergonomicsConfig.collectAsState()
+    val offlineModelManager = remember(context) { OfflineVoiceModelManager.get(context) }
+    val offlineModelStates by offlineModelManager.states.collectAsState()
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -486,7 +497,12 @@ fun SettingsScreen(
                 }
             }
 
-            // Voice Permission Card
+            // Self-Contained Offline Voice Engine & Model Manager Card
+            Text(
+                text = "অফলাইন ভয়েস ইঞ্জিন (Google ছাড়াই)",
+                style = MaterialTheme.typography.titleMedium,
+                fontFamily = BanglaBodyFontFamily
+            )
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
@@ -494,36 +510,152 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Mic,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text("Voice Typing Microphone", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = if (hasMicPermission) "Permission granted for en-US & bn-BD"
-                                else "Microphone permission not granted",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
                             )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "নিজস্ব অফলাইন ভয়েস মডেল (Sherpa-ONNX)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                                Text(
+                                    text = if (hasMicPermission) {
+                                        "মাইক্রোফোন অনুমতি চালু আছে • একবার ডাউনলোড করলে ইন্টারনেট ছাড়াই চলবে"
+                                    } else {
+                                        "ভয়েস টাইপিংয়ের জন্য মাইক্রোফোন অনুমতি প্রয়োজন"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                            }
+                        }
+                        if (!hasMicPermission) {
+                            Button(onClick = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }) {
+                                Text("Allow")
+                            }
                         }
                     }
-                    if (!hasMicPermission) {
-                        Button(onClick = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }) {
-                            Text("Allow")
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                    listOf(WordLanguage.BN, WordLanguage.EN).forEach { lang ->
+                        val spec = OfflineVoiceModelManager.specFor(lang)
+                        val dlState = offlineModelStates[lang] ?: OfflineModelDownloadState.NotDownloaded
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = spec.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontFamily = BanglaBodyFontFamily
+                                    )
+                                    Text(
+                                        text = when (dlState) {
+                                            is OfflineModelDownloadState.Ready ->
+                                                "অফলাইন প্রস্তুত (${dlState.sizeLabel}) • ইন্টারনেট ছাড়াই কাজ করবে"
+                                            is OfflineModelDownloadState.Downloading ->
+                                                "ডাউনলোড হচ্ছে: ${dlState.detailLabel}"
+                                            is OfflineModelDownloadState.Error -> dlState.message
+                                            OfflineModelDownloadState.NotDownloaded ->
+                                                "${spec.subtitle} (${spec.sizeLabel})"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (dlState is OfflineModelDownloadState.Error) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        fontFamily = BanglaBodyFontFamily
+                                    )
+                                }
+
+                                when (dlState) {
+                                    is OfflineModelDownloadState.Ready -> {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = "Offline model ready",
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            IconButton(
+                                                onClick = { offlineModelManager.deleteModel(lang) },
+                                                modifier = Modifier.testTag("delete_offline_voice_${lang.name.lowercase()}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = "Delete offline voice model",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    is OfflineModelDownloadState.Downloading -> {
+                                        OutlinedButton(
+                                            onClick = { offlineModelManager.cancelDownload(lang) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.testTag("cancel_offline_voice_${lang.name.lowercase()}")
+                                        ) {
+                                            Text("বাতিল", fontFamily = BanglaBodyFontFamily)
+                                        }
+                                    }
+
+                                    else -> {
+                                        Button(
+                                            onClick = { offlineModelManager.downloadModel(lang) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.testTag("download_offline_voice_${lang.name.lowercase()}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Download,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = if (lang == WordLanguage.BN) "ডাউনলোড" else "Download",
+                                                fontFamily = BanglaBodyFontFamily
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (dlState is OfflineModelDownloadState.Downloading) {
+                                LinearProgressIndicator(
+                                    progress = { dlState.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                )
+                            }
                         }
                     }
                 }

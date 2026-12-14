@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardHide
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -130,7 +132,10 @@ fun BornoKeyboardView(
     applyNavigationInsets: Boolean = false,
     onHideKeyboardClick: (() -> Unit)? = null,
     onOpenStudioThemesClick: (() -> Unit)? = null,
-    onCopyTranslatedText: ((String) -> Unit)? = null
+    onCopyTranslatedText: ((String) -> Unit)? = null,
+    onDownloadVoiceModelClick: (WordLanguage) -> Unit = {},
+    onCancelVoiceDownloadClick: (WordLanguage) -> Unit = {},
+    onDismissVoiceStatusClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val audioManager = remember(context) {
@@ -292,7 +297,10 @@ fun BornoKeyboardView(
                         palette = effectivePalette,
                         language = uiState.activeLanguage,
                         onStop = onVoiceTap,
-                        onGrantMic = onRequestMicPermissionClick
+                        onGrantMic = onRequestMicPermissionClick,
+                        onDownloadModel = onDownloadVoiceModelClick,
+                        onCancelDownload = onCancelVoiceDownloadClick,
+                        onDismiss = onDismissVoiceStatusClick
                     )
                 }
 
@@ -1144,7 +1152,10 @@ private fun VoiceStatusStrip(
     palette: KeyboardThemePalette,
     language: WordLanguage,
     onStop: () -> Unit,
-    onGrantMic: () -> Unit
+    onGrantMic: () -> Unit,
+    onDownloadModel: (WordLanguage) -> Unit,
+    onCancelDownload: (WordLanguage) -> Unit,
+    onDismiss: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -1201,7 +1212,7 @@ private fun VoiceStatusStrip(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = voiceState.partialText.ifBlank {
-                            if (language == WordLanguage.BN) "শুনছি… বাংলায় বলুন" else "Listening… Speak now"
+                            if (language == WordLanguage.BN) "অফলাইন শুনছি… বাংলায় বলুন" else "Offline listening… Speak now"
                         },
                         color = palette.keyTextColor,
                         fontSize = 13.sp,
@@ -1219,33 +1230,135 @@ private fun VoiceStatusStrip(
                 }
             }
 
-            VoiceTypingState.Transcribing -> {
-                Row(
+            is VoiceTypingState.LoadingModel -> {
+                Column(
                     modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(palette.primaryColor)
-                    )
                     Text(
-                        text = if (language == WordLanguage.BN) "ভয়েস লেখা হচ্ছে…" else "Transcribing voice…",
+                        text = if (voiceState.language == WordLanguage.BN) {
+                            "অফলাইন বাংলা ভয়েস মডেল চালু হচ্ছে…"
+                        } else {
+                            "Starting offline English voice model…"
+                        },
                         color = palette.keyTextColor,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         fontFamily = BanglaBodyFontFamily,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = palette.primaryColor,
+                        trackColor = palette.primaryColor.copy(alpha = 0.2f)
+                    )
                 }
                 IconButton(onClick = onStop, modifier = Modifier.size(32.dp)) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Cancel transcribing",
+                        contentDescription = "Cancel loading voice model",
                         tint = palette.keyTextColor.copy(alpha = 0.75f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            is VoiceTypingState.ModelNotDownloaded -> {
+                val promptText = if (voiceState.language == WordLanguage.BN) {
+                    "অফলাইন বাংলা মডেল ডাউনলোড করুন (${voiceState.sizeLabel})"
+                } else {
+                    "Download offline English model (${voiceState.sizeLabel})"
+                }
+                Text(
+                    text = promptText,
+                    color = palette.keyTextColor,
+                    fontSize = 12.sp,
+                    fontFamily = BanglaBodyFontFamily,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.primaryColor)
+                            .clickable { onDownloadModel(voiceState.language) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("keyboard_download_voice_model_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = "Download offline voice model",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (voiceState.language == WordLanguage.BN) "ডাউনলোড" else "Download",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = BanglaBodyFontFamily
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss model download prompt",
+                            tint = palette.keyTextColor.copy(alpha = 0.7f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+
+            is VoiceTypingState.DownloadingModel -> {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (voiceState.language == WordLanguage.BN) {
+                            "বাংলা মডেল ডাউনলোড হচ্ছে • ${voiceState.detail}"
+                        } else {
+                            "Downloading English model • ${voiceState.detail}"
+                        },
+                        color = palette.keyTextColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = BanglaBodyFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    LinearProgressIndicator(
+                        progress = { voiceState.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = palette.primaryColor,
+                        trackColor = palette.primaryColor.copy(alpha = 0.22f)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                IconButton(
+                    onClick = { onCancelDownload(voiceState.language) },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Cancel offline model download",
+                        tint = palette.keyTextColor.copy(alpha = 0.8f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1285,6 +1398,7 @@ private fun VoiceStatusStrip(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))

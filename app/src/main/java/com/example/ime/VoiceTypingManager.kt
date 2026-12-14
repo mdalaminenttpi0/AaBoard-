@@ -1,658 +1,546 @@
 package com.example.ime
 
 import android.Manifest
-import android.content.ComponentName
+import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
-import android.os.Bundle
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognitionService
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.WordLanguage
+import com.k2fsa.sherpa.onnx.EndpointConfig
+import com.k2fsa.sherpa.onnx.EndpointRule
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 sealed interface VoiceTypingState {
     data object Idle : VoiceTypingState
+    data class LoadingModel(val language: WordLanguage) : VoiceTypingState
     data class Listening(val partialText: String = "", val rmsDb: Float = 0f) : VoiceTypingState
-    data object Transcribing : VoiceTypingState
+    data class ModelNotDownloaded(val language: WordLanguage, val sizeLabel: String) : VoiceTypingState
+    data class DownloadingModel(
+        val language: WordLanguage,
+        val progress: Float,
+        val detail: String
+    ) : VoiceTypingState
     data object PermissionRequired : VoiceTypingState
     data class Error(val message: String) : VoiceTypingState
 }
 
-internal sealed interface RecognizerProvider {
-    val id: String
-    data class ExplicitComponent(val component: ComponentName, val preferOffline: Boolean = false) : RecognizerProvider {
-        override val id: String = "explicit:${component.flattenToShortString()}"
-    }
-    data object SystemDefault : RecognizerProvider {
-        override val id: String = "system_default"
-    }
-    data object OnDevice : RecognizerProvider {
-        override val id: String = "on_device"
-    }
-}
-
 /**
- * Resilient bilingual Bangla (bn-BD / bn-IN) and English (en-US / en-GB) voice typing manager.
+ * 100% self-contained, on-device offline streaming voice typing engine powered by Sherpa-ONNX
+ * and direct Android [AudioRecord] (16 kHz mono 16-bit PCM).
  *
- * Key reliability fixes:
- * - Queries only exported, enabled Google RecognitionServices (prioritizing Google QuickSearchBox
- *   and Google TTS cloud services; excluding non-bindable system-private services like com.google.android.as).
- * - Automatically fails over across providers (Google Cloud -> Google TTS -> System Default -> On-Device)
- *   and locales (bn-BD -> bn-IN -> bn / en-US -> en-GB) whenever an engine errors, hangs on bind,
- *   or returns hijacked CJK/Chinese transcripts.
- * - Drops EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE=true (which broke Google bn-BD recognition on many devices).
- * - Commits captured partial transcripts cleanly on finishListening() or trailing no-match errors.
- * - Falls back automatically to direct AudioRecord + Firebase AI (Gemini) audio transcription if all
- *   system SpeechRecognizer engines fail or are blocked by an OEM ROM.
+ * Completely independent of Google Voice, Google Speech Services, Xiaomi/OEM recognizers,
+ * and cloud APIs — runs locally with zero internet once the language model is downloaded.
  */
 class VoiceTypingManager(
     private val context: Context,
     private val onFinalResult: (String) -> Unit
 ) {
+    private val appContext = context.applicationContext
+    private val modelManager = OfflineVoiceModelManager.get(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var speechRecognizer: SpeechRecognizer? = null
-    private val audioFallback = VoiceAudioFallbackTranscriber()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _state = MutableStateFlow<VoiceTypingState>(VoiceTypingState.Idle)
     val state: StateFlow<VoiceTypingState> = _state.asStateFlow()
 
+    private val recognizerLock = Any()
+    private var cachedRecognizer: OnlineRecognizer? = null
+    private var cachedLanguage: WordLanguage? = null
+
     private var activeSessionId: Long = 0L
-    private var latestPartialText: String = ""
-    private var readyReceived: Boolean = false
-    private var readyWatchdog: Runnable? = null
-    private var finishFallbackRunnable: Runnable? = null
-    private var lastWorkingProviderId: String? = null
-    private val cjkHijackedProviderIds = mutableSetOf<String>()
+    private var activeRecordingJob: Job? = null
+    private var activeDownloadObserverJob: Job? = null
+    private val finishRequested = AtomicBoolean(false)
+    private val cancelRequested = AtomicBoolean(false)
 
     fun hasMicPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
-            context,
+            appContext,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
     }
+
+    fun isModelReady(language: WordLanguage): Boolean = modelManager.isModelReady(language)
 
     fun startListening(language: WordLanguage) {
         if (!hasMicPermission()) {
             _state.value = VoiceTypingState.PermissionRequired
             return
         }
-        val localeQueue = localesFor(language)
-        runOnMain {
-            val sessionId = ++activeSessionId
-            val providers = buildProviderChain(context.applicationContext)
-            val attemptPlan = buildAttemptPlan(providers, localeQueue)
-            if (attemptPlan.isEmpty()) {
-                startAudioFallback(sessionId = sessionId, language = language)
-            } else {
-                startAttempt(
-                    sessionId = sessionId,
-                    requestedLanguage = language,
-                    attemptPlan = attemptPlan,
-                    attemptIndex = 0
-                )
-            }
+
+        val currentDownloadState = modelManager.states.value[language]
+        if (currentDownloadState is OfflineModelDownloadState.Downloading) {
+            val sessionId = nextSession()
+            observeDownloadAndAutoStart(sessionId, language)
+            return
         }
+
+        if (!modelManager.isModelReady(language)) {
+            val spec = OfflineVoiceModelManager.specFor(language)
+            _state.value = VoiceTypingState.ModelNotDownloaded(
+                language = language,
+                sizeLabel = spec.sizeLabel
+            )
+            return
+        }
+
+        val sessionId = nextSession()
+        startOfflineStreamingSession(sessionId, language)
+    }
+
+    fun downloadModelAndListen(language: WordLanguage) {
+        if (!hasMicPermission()) {
+            _state.value = VoiceTypingState.PermissionRequired
+            return
+        }
+        val sessionId = nextSession()
+        modelManager.downloadModel(language)
+        observeDownloadAndAutoStart(sessionId, language)
+    }
+
+    fun cancelActiveDownload(language: WordLanguage) {
+        nextSession()
+        modelManager.cancelDownload(language)
+        _state.value = VoiceTypingState.Idle
     }
 
     /**
-     * Gracefully finishes an active listening session (used when user taps Stop or Mic again).
-     * Flushes final results from SpeechRecognizer or commits captured partial text instead of discarding it.
+     * Gracefully finishes recording, flushes tail silence into Sherpa-ONNX so the last spoken
+     * word is decoded accurately, and commits any remaining partial transcript.
      */
     fun finishListening() {
-        runOnMain {
-            if (audioFallback.isRecording) {
-                audioFallback.finishRecording()
-                return@runOnMain
-            }
-            val currentSession = activeSessionId
-            val recognizer = speechRecognizer
-            if (recognizer != null && _state.value is VoiceTypingState.Listening) {
-                cancelReadyWatchdog()
-                runCatching { recognizer.stopListening() }
-                cancelFinishFallback()
-                val fallback = Runnable {
-                    if (activeSessionId != currentSession) return@Runnable
-                    val captured = latestPartialText.trim()
-                    stopRecognizerOnly()
-                    _state.value = VoiceTypingState.Idle
-                    if (captured.isNotEmpty()) {
-                        onFinalResult(captured)
-                    }
-                }
-                finishFallbackRunnable = fallback
-                mainHandler.postDelayed(fallback, FINISH_FLUSH_TIMEOUT_MS)
-            } else {
-                stopListeningInternal()
-                _state.value = VoiceTypingState.Idle
-            }
+        val current = _state.value
+        if (current is VoiceTypingState.Listening) {
+            finishRequested.set(true)
+        } else {
+            stopListening()
         }
     }
 
     fun stopListening() {
-        runOnMain {
-            activeSessionId++
-            stopListeningInternal()
-            _state.value = VoiceTypingState.Idle
-        }
+        nextSession()
+        _state.value = VoiceTypingState.Idle
     }
 
     fun dismissError() {
-        if (_state.value is VoiceTypingState.Error || _state.value is VoiceTypingState.PermissionRequired) {
+        val current = _state.value
+        if (current is VoiceTypingState.Error ||
+            current is VoiceTypingState.PermissionRequired ||
+            current is VoiceTypingState.ModelNotDownloaded
+        ) {
             _state.value = VoiceTypingState.Idle
         }
     }
 
     fun destroy() {
-        runOnMain {
-            activeSessionId++
-            stopListeningInternal()
+        nextSession()
+        scope.cancel()
+        synchronized(recognizerLock) {
+            runCatching { cachedRecognizer?.release() }
+            cachedRecognizer = null
+            cachedLanguage = null
         }
     }
 
-    private fun startAttempt(
-        sessionId: Long,
-        requestedLanguage: WordLanguage,
-        attemptPlan: List<Pair<RecognizerProvider, String>>,
-        attemptIndex: Int
-    ) {
-        if (sessionId != activeSessionId) return
-        stopRecognizerOnly()
-        audioFallback.cancel()
+    private fun nextSession(): Long {
+        val id = ++activeSessionId
+        cancelRequested.set(true)
+        finishRequested.set(false)
+        activeDownloadObserverJob?.cancel()
+        activeDownloadObserverJob = null
+        activeRecordingJob?.cancel()
+        activeRecordingJob = null
+        return id
+    }
 
-        if (attemptIndex >= attemptPlan.size) {
-            startAudioFallback(sessionId = sessionId, language = requestedLanguage)
-            return
-        }
-
-        val (provider, localeTag) = attemptPlan[attemptIndex]
-        val recognizer = createRecognizerForProvider(context.applicationContext, provider)
-        if (recognizer == null) {
-            startAttempt(sessionId, requestedLanguage, attemptPlan, attemptIndex + 1)
-            return
-        }
-
-        latestPartialText = ""
-        readyReceived = false
-
-        try {
-            speechRecognizer = recognizer
-            recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    if (sessionId != activeSessionId) return
-                    readyReceived = true
-                    cancelReadyWatchdog()
-                    _state.value = VoiceTypingState.Listening(partialText = latestPartialText)
-                }
-
-                override fun onBeginningOfSpeech() {
-                    if (sessionId != activeSessionId) return
-                    readyReceived = true
-                    cancelReadyWatchdog()
-                }
-
-                override fun onRmsChanged(rmsdB: Float) {
-                    if (sessionId != activeSessionId) return
-                    readyReceived = true
-                    cancelReadyWatchdog()
-                    val current = _state.value
-                    if (current is VoiceTypingState.Listening) {
-                        val normalized = (rmsdB.coerceIn(-2f, 12f) + 2f) * (12f / 14f)
-                        _state.value = current.copy(rmsDb = normalized.coerceIn(0f, 12f))
-                    }
-                }
-
-                override fun onBufferReceived(buffer: ByteArray?) {}
-
-                override fun onEndOfSpeech() {}
-
-                override fun onError(error: Int) {
-                    if (sessionId != activeSessionId) return
-                    cancelReadyWatchdog()
-                    cancelFinishFallback()
-
-                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                        stopRecognizerOnly()
-                        _state.value = VoiceTypingState.PermissionRequired
-                        return
-                    }
-
-                    // If we already captured spoken partial text before NO_MATCH/TIMEOUT/CLIENT, commit it!
-                    val capturedPartial = latestPartialText.trim()
-                    if (capturedPartial.isNotEmpty() &&
-                        (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
-                            error == SpeechRecognizer.ERROR_CLIENT)
-                    ) {
-                        lastWorkingProviderId = provider.id
-                        stopRecognizerOnly()
-                        _state.value = VoiceTypingState.Idle
-                        onFinalResult(capturedPartial)
-                        return
-                    }
-
-                    // Determine whether this error indicates an engine/locale/binding problem that should fail over
-                    val shouldFailover = !readyReceived || isEngineOrLocaleFailure(error)
-                    if (shouldFailover) {
-                        Log.w(TAG, "Recognizer ${provider.id} ($localeTag) failed with code $error; advancing fallback")
-                        val nextIndex = nextAttemptIndexAfterError(
-                            attemptPlan = attemptPlan,
-                            currentIndex = attemptIndex,
-                            error = error
+    private fun observeDownloadAndAutoStart(sessionId: Long, language: WordLanguage) {
+        activeDownloadObserverJob?.cancel()
+        activeDownloadObserverJob = scope.launch {
+            modelManager.states.collect { map ->
+                if (sessionId != activeSessionId) return@collect
+                when (val dl = map[language]) {
+                    is OfflineModelDownloadState.Downloading -> {
+                        _state.value = VoiceTypingState.DownloadingModel(
+                            language = language,
+                            progress = dl.progress,
+                            detail = dl.detailLabel
                         )
-                        if (nextIndex < attemptPlan.size) {
-                            startAttempt(sessionId, requestedLanguage, attemptPlan, nextIndex)
-                            return
-                        }
-                        // All SpeechRecognizer candidates failed — seamlessly switch to direct mic + AI audio fallback
-                        startAudioFallback(sessionId = sessionId, language = requestedLanguage)
-                        return
                     }
+                    is OfflineModelDownloadState.Ready -> {
+                        activeDownloadObserverJob?.cancel()
+                        activeDownloadObserverJob = null
+                        startOfflineStreamingSession(sessionId, language)
+                    }
+                    is OfflineModelDownloadState.Error -> {
+                        _state.value = VoiceTypingState.Error(dl.message)
+                        activeDownloadObserverJob?.cancel()
+                        activeDownloadObserverJob = null
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
 
-                    // User-facing errors after recognizer was ready & listening normally
-                    stopRecognizerOnly()
-                    val msg = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> "কথা বোঝা যায়নি — মাইকে ট্যাপ করে পরিষ্কারভাবে বলুন"
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "কোনো কথা শোনা যায়নি — আবার চেষ্টা করুন"
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "নেটওয়ার্ক সমস্যা — ইন্টারনেট চালু করে আবার চেষ্টা করুন"
-                        else -> "ভয়েস শনাক্ত হয়নি (কোড $error) — আবার চেষ্টা করুন"
-                    }
-                    _state.value = VoiceTypingState.Error(msg)
+    @SuppressLint("MissingPermission")
+    private fun startOfflineStreamingSession(sessionId: Long, language: WordLanguage) {
+        cancelRequested.set(false)
+        finishRequested.set(false)
+
+        activeRecordingJob?.cancel()
+        activeRecordingJob = scope.launch {
+            var audioRecord: AudioRecord? = null
+            var stream: OnlineStream? = null
+
+            try {
+                if (sessionId != activeSessionId) return@launch
+
+                val needsLoad = synchronized(recognizerLock) {
+                    cachedRecognizer == null || cachedLanguage != language
+                }
+                if (needsLoad) {
+                    _state.value = VoiceTypingState.LoadingModel(language)
                 }
 
-                override fun onResults(results: Bundle?) {
-                    if (sessionId != activeSessionId) return
-                    cancelReadyWatchdog()
-                    cancelFinishFallback()
-
-                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                    val best = pickBestMatchingTranscript(matches, requestedLanguage)
-                    val fallbackPartial = latestPartialText.trim()
-
-                    if (best != null) {
-                        lastWorkingProviderId = provider.id
-                        stopRecognizerOnly()
-                        _state.value = VoiceTypingState.Idle
-                        onFinalResult(best)
-                    } else if (fallbackPartial.isNotEmpty()) {
-                        lastWorkingProviderId = provider.id
-                        stopRecognizerOnly()
-                        _state.value = VoiceTypingState.Idle
-                        onFinalResult(fallbackPartial)
-                    } else if (matches.any { containsCjkCharacters(it) }) {
-                        // This provider ignored our locale and returned Chinese — blacklist it and try next provider / AI audio!
-                        Log.w(TAG, "Provider ${provider.id} returned CJK transcript; failing over")
-                        cjkHijackedProviderIds.add(provider.id)
-                        if (lastWorkingProviderId == provider.id) {
-                            lastWorkingProviderId = null
-                        }
-                        val nextProviderIndex = attemptPlan.indexOfFirstIndexed(attemptIndex + 1) { it.first.id != provider.id }
-                        if (nextProviderIndex in attemptPlan.indices) {
-                            startAttempt(sessionId, requestedLanguage, attemptPlan, nextProviderIndex)
+                val recognizer = loadOrGetRecognizer(language)
+                if (sessionId != activeSessionId || cancelRequested.get()) return@launch
+                if (recognizer == null) {
+                    _state.value = VoiceTypingState.Error(
+                        if (language == WordLanguage.BN) {
+                            "অফলাইন বাংলা মডেল লোড করা যায়নি — সেটিংস থেকে আবার ডাউনলোড করুন"
                         } else {
-                            startAudioFallback(sessionId = sessionId, language = requestedLanguage)
+                            "Could not load offline English model — please re-download in Settings"
                         }
+                    )
+                    return@launch
+                }
+
+                audioRecord = createBestAudioRecord()
+                if (audioRecord == null) {
+                    _state.value = VoiceTypingState.Error(
+                        if (language == WordLanguage.BN) {
+                            "মাইক্রোফোন চালু করা যায়নি — অন্য কোনো অ্যাপ মাইক ব্যবহার করছে কিনা দেখুন"
+                        } else {
+                            "Could not open microphone — check if another app is using it"
+                        }
+                    )
+                    return@launch
+                }
+
+                stream = recognizer.createStream()
+                audioRecord.startRecording()
+                if (audioRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    _state.value = VoiceTypingState.Error("মাইক্রোফোন রেকর্ডিং শুরু হয়নি — আবার চেষ্টা করুন")
+                    return@launch
+                }
+
+                _state.value = VoiceTypingState.Listening(partialText = "", rmsDb = 0f)
+
+                val shortBuffer = ShortArray(CHUNK_SAMPLES)
+                val floatBuffer = FloatArray(CHUNK_SAMPLES)
+                var latestPartial = ""
+                var lastVoiceActivityAt = System.currentTimeMillis()
+                var committedAnySegment = false
+                val sessionStartedAt = lastVoiceActivityAt
+
+                while (sessionId == activeSessionId && !cancelRequested.get() && !finishRequested.get()) {
+                    val readCount = audioRecord.read(shortBuffer, 0, shortBuffer.size)
+                    if (readCount <= 0) {
+                        if (readCount < 0) {
+                            Log.w(TAG, "AudioRecord.read returned error code: $readCount")
+                            break
+                        }
+                        continue
+                    }
+
+                    pcm16ToFloat(shortBuffer, readCount, floatBuffer)
+                    val rmsDb = computeRmsDb(shortBuffer, readCount)
+                    val now = System.currentTimeMillis()
+                    if (rmsDb >= VOICE_ACTIVITY_RMS_THRESHOLD) {
+                        lastVoiceActivityAt = now
+                    }
+
+                    val samplesForEngine = if (readCount == floatBuffer.size) {
+                        floatBuffer
                     } else {
-                        stopRecognizerOnly()
-                        _state.value = VoiceTypingState.Error("কথা বোঝা যায়নি — আবার চেষ্টা করুন")
+                        floatBuffer.copyOf(readCount)
+                    }
+                    stream.acceptWaveform(samplesForEngine, SAMPLE_RATE)
+
+                    while (recognizer.isReady(stream)) {
+                        recognizer.decode(stream)
+                    }
+
+                    val rawText = recognizer.getResult(stream).text
+                    val cleaned = cleanTranscript(rawText, language)
+                    if (cleaned.isNotEmpty()) {
+                        latestPartial = cleaned
+                        lastVoiceActivityAt = now
+                    }
+
+                    if (recognizer.isEndpoint(stream)) {
+                        if (latestPartial.isNotEmpty()) {
+                            val toCommit = latestPartial
+                            latestPartial = ""
+                            committedAnySegment = true
+                            deliverOnMain(sessionId, toCommit)
+                        }
+                        recognizer.reset(stream)
+                    }
+
+                    if (sessionId == activeSessionId && !cancelRequested.get()) {
+                        _state.value = VoiceTypingState.Listening(
+                            partialText = latestPartial,
+                            rmsDb = rmsDb
+                        )
+                    }
+
+                    val silentDuration = now - lastVoiceActivityAt
+                    val totalDuration = now - sessionStartedAt
+                    val shouldAutoStop = (committedAnySegment && latestPartial.isEmpty() && silentDuration >= POST_COMMIT_SILENCE_STOP_MS) ||
+                        (!committedAnySegment && latestPartial.isEmpty() && silentDuration >= INITIAL_SILENCE_TIMEOUT_MS) ||
+                        totalDuration >= MAX_CONTINUOUS_SESSION_MS
+                    if (shouldAutoStop) {
+                        break
                     }
                 }
 
-                override fun onPartialResults(partialResults: Bundle?) {
-                    if (sessionId != activeSessionId) return
-                    readyReceived = true
-                    cancelReadyWatchdog()
+                // Flush trailing audio so the final spoken word is cleanly decoded before stopping
+                if (sessionId == activeSessionId && !cancelRequested.get()) {
+                    val tailPadding = FloatArray(TAIL_PADDING_SAMPLES)
+                    stream.acceptWaveform(tailPadding, SAMPLE_RATE)
+                    stream.inputFinished()
+                    while (recognizer.isReady(stream)) {
+                        recognizer.decode(stream)
+                    }
+                    val finalFlushed = cleanTranscript(recognizer.getResult(stream).text, language)
+                    val finalText = finalFlushed.ifEmpty { latestPartial }
+                    if (finalText.isNotEmpty()) {
+                        committedAnySegment = true
+                        deliverOnMain(sessionId, finalText)
+                    }
 
-                    val matches = partialResults
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        .orEmpty()
-                    val partial = pickBestMatchingTranscript(matches, requestedLanguage).orEmpty()
-                    if (partial.isNotEmpty()) {
-                        latestPartialText = partial
-                        val current = _state.value
-                        if (current is VoiceTypingState.Listening) {
-                            _state.value = current.copy(partialText = partial)
+                    if (sessionId == activeSessionId) {
+                        if (committedAnySegment || finishRequested.get()) {
+                            _state.value = VoiceTypingState.Idle
+                        } else {
+                            _state.value = VoiceTypingState.Error(
+                                if (language == WordLanguage.BN) {
+                                    "কোনো কথা শোনা যায়নি — মাইকে ট্যাপ করে পরিষ্কারভাবে বলুন"
+                                } else {
+                                    "No speech detected — tap mic and speak clearly"
+                                }
+                            )
                         }
                     }
                 }
-
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-
-            val intent = buildRecognizerIntent(
-                packageName = context.packageName,
-                localeTag = localeTag,
-                preferOffline = provider is RecognizerProvider.OnDevice ||
-                    (provider is RecognizerProvider.ExplicitComponent && provider.preferOffline)
-            )
-            _state.value = VoiceTypingState.Listening()
-            recognizer.startListening(intent)
-
-            // Watchdog: if the recognizer hangs without ever becoming ready, fail over automatically
-            val watchdog = Runnable {
-                if (sessionId != activeSessionId || readyReceived) return@Runnable
-                Log.w(TAG, "Recognizer ${provider.id} timed out waiting for ready; failing over")
-                val nextProviderIndex = attemptPlan.indexOfFirstIndexed(attemptIndex + 1) { it.first.id != provider.id }
-                if (nextProviderIndex in attemptPlan.indices) {
-                    startAttempt(sessionId, requestedLanguage, attemptPlan, nextProviderIndex)
-                } else {
-                    startAudioFallback(sessionId = sessionId, language = requestedLanguage)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "Offline Sherpa-ONNX voice session failed", t)
+                if (sessionId == activeSessionId && !cancelRequested.get()) {
+                    _state.value = VoiceTypingState.Error(
+                        if (language == WordLanguage.BN) {
+                            "অফলাইন ভয়েস ইঞ্জিন চালু করতে সমস্যা হয়েছে — আবার চেষ্টা করুন"
+                        } else {
+                            "Offline voice engine error — please try again"
+                        }
+                    )
                 }
-            }
-            readyWatchdog = watchdog
-            mainHandler.postDelayed(watchdog, READY_WATCHDOG_MS)
-        } catch (e: Exception) {
-            Log.w(TAG, "Exception starting ${provider.id}", e)
-            val nextProviderIndex = attemptPlan.indexOfFirstIndexed(attemptIndex + 1) { it.first.id != provider.id }
-            if (nextProviderIndex in attemptPlan.indices) {
-                startAttempt(sessionId, requestedLanguage, attemptPlan, nextProviderIndex)
-            } else {
-                startAudioFallback(sessionId = sessionId, language = requestedLanguage)
-            }
-        }
-    }
-
-    private fun startAudioFallback(sessionId: Long, language: WordLanguage) {
-        if (sessionId != activeSessionId) return
-        stopRecognizerOnly()
-        _state.value = VoiceTypingState.Listening(
-            partialText = if (language == WordLanguage.BN) {
-                "মাইক চালু… বাংলায় বলুন"
-            } else {
-                "Mic active… Speak now"
-            }
-        )
-        audioFallback.startRecordingAndTranscribe(
-            language = language,
-            onRmsDb = { rms ->
-                runOnMain {
-                    if (sessionId != activeSessionId) return@runOnMain
-                    val current = _state.value
-                    if (current is VoiceTypingState.Listening) {
-                        _state.value = current.copy(rmsDb = rms)
-                    }
-                }
-            },
-            onTranscribing = {
-                runOnMain {
-                    if (sessionId != activeSessionId) return@runOnMain
-                    _state.value = VoiceTypingState.Transcribing
-                }
-            },
-            onResult = { text ->
-                runOnMain {
-                    if (sessionId != activeSessionId) return@runOnMain
-                    _state.value = VoiceTypingState.Idle
-                    onFinalResult(text)
-                }
-            },
-            onError = { message ->
-                runOnMain {
-                    if (sessionId != activeSessionId) return@runOnMain
-                    _state.value = VoiceTypingState.Error(message)
-                }
-            }
-        )
-    }
-
-    private fun buildProviderChain(appContext: Context): List<RecognizerProvider> {
-        val rawCandidates = mutableListOf<RecognizerProvider>()
-
-        // 1. Exported, enabled Google cloud RecognitionServices (QuickSearchBox first, then Google TTS)
-        findPreferredGoogleRecognitionComponents(appContext).forEach { component ->
-            rawCandidates.add(RecognizerProvider.ExplicitComponent(component))
-        }
-
-        // 2. Always include System Default recognizer (handles Samsung/Pixel/OnePlus/AOSP cleanly)
-        if (SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            rawCandidates.add(RecognizerProvider.SystemDefault)
-        }
-
-        // 3. Android 12+ On-Device recognizer as secondary fallback
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
-        ) {
-            rawCandidates.add(RecognizerProvider.OnDevice)
-        }
-
-        // Fallback safety if PackageManager query returned nothing due to ROM restrictions
-        if (rawCandidates.isEmpty()) {
-            rawCandidates.add(RecognizerProvider.SystemDefault)
-        }
-
-        val distinct = rawCandidates
-            .distinctBy { it.id }
-            .filterNot { it.id in cjkHijackedProviderIds }
-
-        val preferredId = lastWorkingProviderId
-        return if (preferredId != null && distinct.any { it.id == preferredId }) {
-            listOf(distinct.first { it.id == preferredId }) + distinct.filterNot { it.id == preferredId }
-        } else {
-            distinct
-        }
-    }
-
-    private fun createRecognizerForProvider(
-        appContext: Context,
-        provider: RecognizerProvider
-    ): SpeechRecognizer? {
-        return when (provider) {
-            is RecognizerProvider.ExplicitComponent -> runCatching {
-                SpeechRecognizer.createSpeechRecognizer(appContext, provider.component)
-            }.getOrNull()
-
-            RecognizerProvider.SystemDefault -> runCatching {
-                SpeechRecognizer.createSpeechRecognizer(appContext)
-            }.getOrNull()
-
-            RecognizerProvider.OnDevice -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            } finally {
+                runCatching { stream?.release() }
                 runCatching {
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
-                }.getOrNull()
-            } else {
-                null
-            }
-        }
-    }
-
-    private fun findPreferredGoogleRecognitionComponents(appContext: Context): List<ComponentName> {
-        return try {
-            val queryIntent = Intent(RecognitionService.SERVICE_INTERFACE)
-            val services = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.packageManager.queryIntentServices(
-                    queryIntent,
-                    PackageManager.ResolveInfoFlags.of(0L)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                appContext.packageManager.queryIntentServices(queryIntent, 0)
-            }
-
-            // Google App (QuickSearchBox) first, then Google Speech Services (TTS).
-            // Deliberately exclude com.google.android.as (private system service that fails 3P binding).
-            val preferredPackages = listOf(
-                "com.google.android.googlequicksearchbox",
-                "com.google.android.tts"
-            )
-
-            val results = mutableListOf<ComponentName>()
-            for (pkg in preferredPackages) {
-                val matchingServices = services
-                    .mapNotNull { it.serviceInfo }
-                    .filter { info ->
-                        info.packageName == pkg &&
-                            info.exported &&
-                            info.enabled &&
-                            !info.name.contains("OnDevice", ignoreCase = true)
+                    audioRecord?.let { rec ->
+                        if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            rec.stop()
+                        }
+                        rec.release()
                     }
-                val best = matchingServices.firstOrNull {
-                    it.name.contains("GoogleRecognitionService", ignoreCase = true)
-                } ?: matchingServices.firstOrNull()
-                if (best != null) {
-                    results.add(ComponentName(best.packageName, best.name))
                 }
             }
-            results
-        } catch (_: Exception) {
-            emptyList()
         }
     }
 
-    private fun cancelReadyWatchdog() {
-        readyWatchdog?.let { mainHandler.removeCallbacks(it) }
-        readyWatchdog = null
-    }
+    private suspend fun loadOrGetRecognizer(language: WordLanguage): OnlineRecognizer? = withContext(Dispatchers.IO) {
+        synchronized(recognizerLock) {
+            if (cachedRecognizer != null && cachedLanguage == language) {
+                return@withContext cachedRecognizer
+            }
+        }
 
-    private fun cancelFinishFallback() {
-        finishFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
-        finishFallbackRunnable = null
-    }
+        val paths = modelManager.getModelPaths(language) ?: return@withContext null
+        val numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
 
-    private fun stopRecognizerOnly() {
-        cancelReadyWatchdog()
-        cancelFinishFallback()
-        try {
-            speechRecognizer?.cancel()
-            speechRecognizer?.destroy()
-        } catch (_: Exception) {
-        } finally {
-            speechRecognizer = null
+        val config = OnlineRecognizerConfig(
+            featConfig = FeatureConfig(
+                sampleRate = SAMPLE_RATE,
+                featureDim = FEATURE_DIM
+            ),
+            modelConfig = OnlineModelConfig(
+                transducer = OnlineTransducerModelConfig(
+                    encoder = paths.encoderPath,
+                    decoder = paths.decoderPath,
+                    joiner = paths.joinerPath
+                ),
+                tokens = paths.tokensPath,
+                numThreads = numThreads,
+                debug = false,
+                provider = "cpu",
+                modelType = paths.modelType
+            ),
+            endpointConfig = EndpointConfig(
+                rule1 = EndpointRule(
+                    mustContainNonSilence = false,
+                    minTrailingSilence = 2.6f,
+                    minUtteranceLength = 0f
+                ),
+                rule2 = EndpointRule(
+                    mustContainNonSilence = true,
+                    minTrailingSilence = 1.25f,
+                    minUtteranceLength = 0f
+                ),
+                rule3 = EndpointRule(
+                    mustContainNonSilence = false,
+                    minTrailingSilence = 0f,
+                    minUtteranceLength = 20f
+                )
+            ),
+            enableEndpoint = true,
+            decodingMethod = "greedy_search"
+        )
+
+        val created = runCatching {
+            OnlineRecognizer(assetManager = null, config = config)
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to initialize OnlineRecognizer for $language", err)
+        }.getOrNull() ?: return@withContext null
+
+        synchronized(recognizerLock) {
+            runCatching { cachedRecognizer?.release() }
+            cachedRecognizer = created
+            cachedLanguage = language
+            return@withContext created
         }
     }
 
-    private fun stopListeningInternal() {
-        stopRecognizerOnly()
-        audioFallback.cancel()
-        latestPartialText = ""
-        readyReceived = false
+    @SuppressLint("MissingPermission")
+    private fun createBestAudioRecord(): AudioRecord? {
+        val minBuf = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf == AudioRecord.ERROR || minBuf == AudioRecord.ERROR_BAD_VALUE) {
+            return null
+        }
+        val bufferSize = (minBuf * 2).coerceAtLeast(SAMPLE_RATE)
+        val preferredSources = listOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        )
+        for (source in preferredSources) {
+            val record = runCatching {
+                AudioRecord(
+                    source,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+            }.getOrNull()
+            if (record != null && record.state == AudioRecord.STATE_INITIALIZED) {
+                return record
+            }
+            runCatching { record?.release() }
+        }
+        return null
     }
 
-    private fun runOnMain(block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            block()
-        } else {
-            mainHandler.post(block)
+    private fun deliverOnMain(sessionId: Long, text: String) {
+        mainHandler.post {
+            if (sessionId == activeSessionId && !cancelRequested.get()) {
+                onFinalResult(text)
+            }
         }
-    }
-
-    private inline fun <T> List<T>.indexOfFirstIndexed(startIndex: Int, predicate: (T) -> Boolean): Int {
-        for (i in startIndex.coerceAtLeast(0) until size) {
-            if (predicate(this[i])) return i
-        }
-        return -1
     }
 
     companion object {
-        private const val TAG = "VoiceTypingManager"
-        private const val READY_WATCHDOG_MS = 3_500L
-        private const val FINISH_FLUSH_TIMEOUT_MS = 900L
+        private const val TAG = "OfflineVoiceEngine"
+        internal const val SAMPLE_RATE = 16_000
+        private const val FEATURE_DIM = 80
+        private const val CHUNK_SAMPLES = 1_600 // 100ms chunks at 16 kHz
+        private const val TAIL_PADDING_SAMPLES = 5_600 // 350ms trailing silence flush
+        private const val VOICE_ACTIVITY_RMS_THRESHOLD = 2.2f
+        private const val POST_COMMIT_SILENCE_STOP_MS = 4_500L
+        private const val INITIAL_SILENCE_TIMEOUT_MS = 8_000L
+        private const val MAX_CONTINUOUS_SESSION_MS = 60_000L
 
-        internal fun localesFor(language: WordLanguage): List<String> {
-            return if (language == WordLanguage.BN) {
-                listOf("bn-BD", "bn-IN", "bn")
+        internal fun pcm16ToFloat(pcm: ShortArray, count: Int, out: FloatArray) {
+            val safeCount = count.coerceAtMost(pcm.size).coerceAtMost(out.size)
+            for (i in 0 until safeCount) {
+                out[i] = pcm[i] / 32768.0f
+            }
+        }
+
+        internal fun computeRmsDb(pcm: ShortArray, count: Int): Float {
+            val safeCount = count.coerceAtMost(pcm.size)
+            if (safeCount <= 0) return 0f
+            var sumSq = 0.0
+            for (i in 0 until safeCount) {
+                val sample = pcm[i].toDouble()
+                sumSq += sample * sample
+            }
+            val rms = sqrt(sumSq / safeCount)
+            if (rms <= 1.0) return 0f
+            val db = 20.0 * log10(rms / 32768.0) // typically -60..0 dB
+            return ((db + 55.0) / 55.0 * 12.0).toFloat().coerceIn(0f, 12f)
+        }
+
+        internal fun cleanTranscript(raw: String, language: WordLanguage): String {
+            val normalized = raw
+                .replace('\u2581', ' ')
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (normalized.isEmpty()) return ""
+            return if (language == WordLanguage.EN) {
+                // English Zipformer-20M outputs ALL-CAPS (e.g. "HELLO WORLD") — convert to natural sentence case
+                val isAllCaps = normalized.any { it.isLetter() } && normalized == normalized.uppercase(Locale.US)
+                if (isAllCaps) {
+                    val lower = normalized.lowercase(Locale.US)
+                    lower.replaceFirstChar { ch ->
+                        if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString()
+                    }.replace(Regex("\\bi\\b"), "I")
+                } else {
+                    normalized
+                }
             } else {
-                listOf("en-US", "en-GB")
-            }
-        }
-
-        internal fun buildAttemptPlan(
-            providers: List<RecognizerProvider>,
-            locales: List<String>
-        ): List<Pair<RecognizerProvider, String>> {
-            val plan = mutableListOf<Pair<RecognizerProvider, String>>()
-            for (provider in providers) {
-                // Keep primary + secondary locale per provider so failover stays snappy
-                for (locale in locales.take(2)) {
-                    plan.add(provider to locale)
-                }
-            }
-            return plan
-        }
-
-        internal fun isEngineOrLocaleFailure(error: Int): Boolean {
-            return error == SpeechRecognizer.ERROR_CLIENT ||
-                error == SpeechRecognizer.ERROR_SERVER ||
-                error == SpeechRecognizer.ERROR_AUDIO ||
-                error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                error == 11 || // ERROR_SERVER_DISCONNECTED
-                error == 12 || // ERROR_LANGUAGE_NOT_SUPPORTED
-                error == 13 || // ERROR_LANGUAGE_UNAVAILABLE
-                error == 14 || // ERROR_CANNOT_CHECK_SUPPORT
-                error == 15    // ERROR_CANNOT_LISTEN_TO_DOWNLOAD_EVENTS
-        }
-
-        internal fun nextAttemptIndexAfterError(
-            attemptPlan: List<Pair<RecognizerProvider, String>>,
-            currentIndex: Int,
-            error: Int
-        ): Int {
-            val currentProviderId = attemptPlan.getOrNull(currentIndex)?.first?.id ?: return attemptPlan.size
-            val isLocaleOnlyError = error == 12 || error == 13
-            if (isLocaleOnlyError) {
-                // Try the next locale on the same provider first (e.g. bn-BD -> bn-IN)
-                return currentIndex + 1
-            }
-            // For client/server/audio/busy errors, skip directly to the next distinct provider
-            for (i in (currentIndex + 1) until attemptPlan.size) {
-                if (attemptPlan[i].first.id != currentProviderId) {
-                    return i
-                }
-            }
-            return attemptPlan.size
-        }
-
-        internal fun buildRecognizerIntent(
-            packageName: String,
-            localeTag: String,
-            preferOffline: Boolean
-        ): Intent {
-            return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                if (preferOffline) {
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                }
-            }
-        }
-
-        fun containsCjkCharacters(text: String): Boolean {
-            return text.any { ch ->
-                ch in '\u4E00'..'\u9FFF' || // CJK Unified Ideographs
-                    ch in '\u3400'..'\u34BF' || // CJK Extension A
-                    ch in '\u3040'..'\u30FF' || // Hiragana / Katakana
-                    ch in '\uAC00'..'\uD7AF'    // Hangul
-            }
-        }
-
-        fun pickBestMatchingTranscript(
-            candidates: List<String>,
-            requestedLanguage: WordLanguage
-        ): String? {
-            val cleaned = candidates.map { it.trim() }.filter { it.isNotEmpty() }
-            if (cleaned.isEmpty()) return null
-            // Reject accidental CJK/Chinese output when Bangla or English was explicitly requested
-            val nonCjk = cleaned.filterNot { containsCjkCharacters(it) }
-            if (nonCjk.isEmpty()) return null
-
-            return if (requestedLanguage == WordLanguage.BN) {
-                // Prefer candidates containing Bangla script if available, otherwise accept non-CJK (e.g. English words)
-                nonCjk.firstOrNull { cand -> cand.any { it in '\u0980'..'\u09FF' } } ?: nonCjk.first()
-            } else {
-                nonCjk.first()
+                normalized
             }
         }
     }

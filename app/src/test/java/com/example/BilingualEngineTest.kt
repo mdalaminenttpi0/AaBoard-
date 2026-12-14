@@ -409,53 +409,41 @@ class BilingualEngineTest {
     }
 
     @Test
-    fun voiceTypingManager_filtersCjkAndPrefersRequestedScript() {
-        assertTrue(com.example.ime.VoiceTypingManager.containsCjkCharacters("你好世界"))
-        assertFalse(com.example.ime.VoiceTypingManager.containsCjkCharacters("আমি বাংলায় কথা বলছি"))
-        assertFalse(com.example.ime.VoiceTypingManager.containsCjkCharacters("Hello world"))
+    fun offlineVoiceEngine_pcmConversionRmsAndTranscriptCleanup() {
+        // 1. PCM16 -> normalized float [-1.0, 1.0]
+        val pcm = shortArrayOf(0, 16384, -16384, 32767)
+        val out = FloatArray(4)
+        com.example.ime.VoiceTypingManager.pcm16ToFloat(pcm, pcm.size, out)
+        assertEquals(0f, out[0], 0.001f)
+        assertEquals(0.5f, out[1], 0.001f)
+        assertEquals(-0.5f, out[2], 0.001f)
+        assertTrue(out[3] > 0.99f)
 
-        // Rejects pure Chinese output when Bangla or English is requested
+        // 2. RMS dB calculation stays 0 on silence and rises on loud signal
+        val silence = ShortArray(160) { 0 }
+        val loud = ShortArray(160) { 12000 }
+        assertEquals(0f, com.example.ime.VoiceTypingManager.computeRmsDb(silence, silence.size), 0.01f)
+        assertTrue(com.example.ime.VoiceTypingManager.computeRmsDb(loud, loud.size) > 7f)
+
+        // 3. SentencePiece marker cleanup & natural English sentence casing
         assertEquals(
-            null,
-            com.example.ime.VoiceTypingManager.pickBestMatchingTranscript(listOf("你好", "中文测试"), WordLanguage.BN)
+            "আমি বাংলায় কথা বলছি",
+            com.example.ime.VoiceTypingManager.cleanTranscript("▁আমি ▁বাংলায়  কথা বলছি ", WordLanguage.BN)
         )
-        // Picks Bangla candidate over Chinese or Latin fallback
         assertEquals(
-            "আমি ভালো আছি",
-            com.example.ime.VoiceTypingManager.pickBestMatchingTranscript(
-                listOf("你好", "ami bhalo achi", "আমি ভালো আছি"),
-                WordLanguage.BN
-            )
-        )
-        // Picks English candidate over Chinese
-        assertEquals(
-            "Good morning",
-            com.example.ime.VoiceTypingManager.pickBestMatchingTranscript(
-                listOf("早上好", "Good morning"),
-                WordLanguage.EN
-            )
+            "Hello I am testing offline voice",
+            com.example.ime.VoiceTypingManager.cleanTranscript("▁HELLO ▁I AM TESTING OFFLINE VOICE", WordLanguage.EN)
         )
 
-        // Failover plan: locale error (12) steps to next locale on same provider; client error (5) jumps to next provider
-        val providers = listOf(
-            com.example.ime.RecognizerProvider.SystemDefault,
-            com.example.ime.RecognizerProvider.OnDevice
-        )
-        val plan = com.example.ime.VoiceTypingManager.buildAttemptPlan(
-            providers = providers,
-            locales = com.example.ime.VoiceTypingManager.localesFor(WordLanguage.BN)
-        )
-        assertEquals(4, plan.size)
-        assertEquals(1, com.example.ime.VoiceTypingManager.nextAttemptIndexAfterError(plan, 0, 12))
-        assertEquals(2, com.example.ime.VoiceTypingManager.nextAttemptIndexAfterError(plan, 0, android.speech.SpeechRecognizer.ERROR_CLIENT))
-
-        // Audio fallback WAV encoder produces valid RIFF/WAVE header + PCM payload
-        val wav = com.example.ime.VoiceAudioFallbackTranscriber.encodePcm16ToWav(ByteArray(320))
-        assertEquals(364, wav.size)
-        assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
-        assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
-        assertTrue(com.example.ime.VoiceAudioFallbackTranscriber.buildAudioPrompt(WordLanguage.BN).contains("Bangla"))
-        assertTrue(com.example.ime.VoiceAudioFallbackTranscriber.buildAudioPrompt(WordLanguage.EN).contains("English"))
+        // 4. Verified offline model specs for Bangla (zipformer2) and English (zipformer)
+        val bnSpec = com.example.ime.OfflineVoiceModelManager.specFor(WordLanguage.BN)
+        val enSpec = com.example.ime.OfflineVoiceModelManager.specFor(WordLanguage.EN)
+        assertEquals("zipformer2", bnSpec.modelType)
+        assertEquals("zipformer", enSpec.modelType)
+        assertEquals(4, bnSpec.allFiles.size)
+        assertEquals(4, enSpec.allFiles.size)
+        assertTrue(bnSpec.encoderFile.downloadUrl.startsWith("https://huggingface.co/"))
+        assertTrue(enSpec.encoderFile.downloadUrl.startsWith("https://huggingface.co/"))
     }
 
     @Test
