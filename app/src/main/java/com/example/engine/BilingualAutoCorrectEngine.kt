@@ -397,7 +397,7 @@ object BilingualAutoCorrectEngine {
                 suggestions.add(
                     WordSuggestion(
                         text = topEnglish,
-                        isAutoCorrect = true
+                        isAutoCorrect = effectiveAutoCorrect
                     )
                 )
             }
@@ -419,7 +419,7 @@ object BilingualAutoCorrectEngine {
             suggestions.add(
                 WordSuggestion(
                     text = primaryBangla,
-                    isAutoCorrect = (isAvro || isAvroEnBn) && !isRecognizedEnglishWord
+                    isAutoCorrect = effectiveAutoCorrect && (isAvro || isAvroEnBn) && !isRecognizedEnglishWord
                 )
             )
         }

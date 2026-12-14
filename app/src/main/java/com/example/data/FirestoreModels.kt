@@ -70,7 +70,7 @@ data class KeyboardSettings(
     val customKeyBgHex: String = "#1E293B",
     val customKeyTextHex: String = "#F8FAFC",
     val banglaMode: String = BanglaMode.AVRO.name,
-    val autoCorrectEnabled: Boolean = true,
+    val autoCorrectEnabled: Boolean = false,
     val emojiSuggestionsEnabled: Boolean = false,
     val voiceTypingEnabled: Boolean = true,
     val hapticEnabled: Boolean = true,

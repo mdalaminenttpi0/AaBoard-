@@ -1478,9 +1478,11 @@ class KeyboardController(
         }
 
         val baseDisplay = computeBaseDisplay(state.composingRaw, state.activeLanguage, state.banglaMode)
-        val isAvroLike = state.activeLanguage == WordLanguage.BN &&
-            (state.banglaMode == BanglaMode.AVRO || state.banglaMode == BanglaMode.AVRO_EN_BN)
-        val autoCorrectCandidate = if (!state.composingRaw.startsWith("/") && (state.settings.autoCorrectEnabled || isAvroLike)) {
+        val autoCorrectCandidate = if (
+            !state.composingRaw.startsWith("/") &&
+            state.settings.autoCorrectEnabled &&
+            state.ergonomicsConfig.suggestionLevel.autoCommitCorrections
+        ) {
             state.wordSuggestions.firstOrNull { it.isAutoCorrect }?.text
         } else {
             null

@@ -108,7 +108,7 @@ class InKeyboardSettingsTest {
         // Reset all settings
         controller.resetAllSettings()
         assertEquals("bengal_indigo", controller.uiState.value.settings.themeId)
-        assertTrue(controller.uiState.value.settings.autoCorrectEnabled)
+        assertFalse(controller.uiState.value.settings.autoCorrectEnabled)
         assertTrue(controller.uiState.value.ergonomicsConfig.tactile3dKeysEnabled)
         assertFalse(controller.uiState.value.hideConfig.hideSuggestionBar)
         assertTrue(controller.uiState.value.hideConfig.hideBanglaVowelsKey)
@@ -934,7 +934,230 @@ class InKeyboardSettingsTest {
         )
         voiceManager.destroy()
     }
+
+    @Test
+    fun dataTransferManager_exportsAndImportsPinnedClipboardLanguageFontsAndOfflineVoiceZip() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val cache = KeyboardLocalCache.get(context)
+        val manager = com.example.ime.OfflineVoiceModelManager.get(context)
+        val tempRoot = java.io.File(context.cacheDir, "transfer_test_${System.currentTimeMillis()}").apply { mkdirs() }
+
+        try {
+            // 1. PINNED CLIPBOARD ONLY — unpinned items must NEVER be exported or imported
+            val mixedItems = listOf(
+                com.example.data.ClipboardItem(id = "p1", text = "পিন করা নোট ১", isPinned = true, timestampMillis = 100L),
+                com.example.data.ClipboardItem(id = "u1", text = "সাধারণ অ-পিন আইটেম", isPinned = false, timestampMillis = 200L),
+                com.example.data.ClipboardItem(id = "p2", text = "Pinned Address 2", isPinned = true, timestampMillis = 300L)
+            )
+            val clipJson = com.example.data.DataTransferManager.serializePinnedClipboardJson(mixedItems)
+            assertTrue(clipJson.contains("পিন করা নোট ১"))
+            assertTrue(clipJson.contains("Pinned Address 2"))
+            assertFalse(clipJson.contains("সাধারণ অ-পিন আইটেম"))
+
+            val parsedClips = com.example.data.DataTransferManager.parsePinnedClipboardJson(clipJson)
+            assertEquals(2, parsedClips.size)
+            assertTrue(parsedClips.all { it.isPinned })
+
+            val incomingWithUnpinned = """
+                {
+                  "items": [
+                    {"text": "New Pinned Item", "isPinned": true},
+                    {"text": "Should Be Skipped", "isPinned": false}
+                  ]
+                }
+            """.trimIndent()
+            val filteredImport = com.example.data.DataTransferManager.parsePinnedClipboardJson(incomingWithUnpinned)
+            assertEquals(1, filteredImport.size)
+            assertEquals("New Pinned Item", filteredImport.first().text)
+            assertTrue(filteredImport.first().isPinned)
+
+            val addedFirst = cache.importPinnedClipboardItems(filteredImport)
+            assertEquals(1, addedFirst)
+            assertTrue(cache.getPinnedClipboardItems().any { it.text == "New Pinned Item" && it.isPinned })
+            // Deduplication: re-importing same pinned text adds 0 duplicates
+            assertEquals(0, cache.importPinnedClipboardItems(filteredImport))
+
+            // 2. FONT STYLES BY LANGUAGE — strictly scoped to chosen language + Base64 TTF round-trip
+            val fakeTtfFile = java.io.File(tempRoot, "my_bangla_font.ttf")
+            val fakeTtfBytes = byteArrayOf(0x00, 0x01, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x80.toByte(), 0x00, 0x03, 0x00, 0x40, 0x41, 0x42)
+            fakeTtfFile.writeBytes(fakeTtfBytes)
+            assertTrue(com.example.data.DataTransferManager.isValidFontBytes(fakeTtfBytes))
+            assertFalse(com.example.data.DataTransferManager.isValidFontBytes("not a font".toByteArray()))
+
+            val bnCustom = com.example.engine.CustomTextStyleRecord(
+                id = "custom_bn_kalpurush",
+                name = "কালপুরুষ কাস্টম",
+                category = com.example.engine.StyleCategory.BANGLA,
+                visualFont = com.example.engine.VisualFontChoice.BANGLA_NOTO,
+                prefix = "★ ",
+                suffix = " ★",
+                customFontPath = fakeTtfFile.absolutePath
+            )
+            val enCustom = com.example.engine.CustomTextStyleRecord(
+                id = "custom_en_serif",
+                name = "English Custom Only",
+                category = com.example.engine.StyleCategory.ENGLISH,
+                visualFont = com.example.engine.VisualFontChoice.DEFAULT_BODY
+            )
+
+            val bnFontJson = com.example.data.DataTransferManager.serializeFontStylesJson(
+                category = com.example.engine.StyleCategory.BANGLA,
+                customStyles = listOf(bnCustom, enCustom),
+                activeStyleId = bnCustom.id
+            )
+            assertTrue(bnFontJson.contains("কালপুরুষ কাস্টম"))
+            assertTrue(bnFontJson.contains("fontDataBase64"))
+            assertFalse(bnFontJson.contains("English Custom Only"))
+
+            val restoreFontsDir = java.io.File(tempRoot, "restored_fonts")
+            val fontPayload = com.example.data.DataTransferManager.parseFontStylesJson(
+                rawJson = bnFontJson,
+                targetCategory = com.example.engine.StyleCategory.BANGLA,
+                customFontsDir = restoreFontsDir
+            )
+            assertEquals(1, fontPayload.importedStyles.size)
+            assertEquals(bnCustom.id, fontPayload.activeStyleIdToApply)
+            val restoredStyle = fontPayload.importedStyles.first()
+            assertEquals(com.example.engine.StyleCategory.BANGLA, restoredStyle.category)
+            assertTrue(restoredStyle.customFontPath != null && java.io.File(restoredStyle.customFontPath!!).exists())
+            assertTrue(java.io.File(restoredStyle.customFontPath!!).readBytes().contentEquals(fakeTtfBytes))
+
+            com.example.engine.TextStyleEngine.setCustomStyles(fontPayload.importedStyles)
+            assertTrue(
+                com.example.engine.TextStyleEngine.stylesForCategory(com.example.engine.StyleCategory.BANGLA)
+                    .any { it.id == bnCustom.id && it.isCustom }
+            )
+            assertEquals("★ বাংলা ★", com.example.engine.TextStyleEngine.applyStyle("বাংলা", bnCustom.id))
+
+            // 3. OFFLINE VOICE MODEL (Sherpa-ONNX) — .zip Export, Import & Zip-Slip/Executable Guard
+            manager.deleteModel(WordLanguage.BN)
+            val bnSpec = com.example.ime.OfflineVoiceModelManager.specFor(WordLanguage.BN)
+            val bnDir = manager.modelDir(WordLanguage.BN).apply { mkdirs() }
+            bnSpec.allFiles.forEach { fileSpec ->
+                val target = java.io.File(bnDir, fileSpec.fileName)
+                val minSize = com.example.ime.OfflineVoiceModelManager.minimumValidSize(fileSpec)
+                java.io.RandomAccessFile(target, "rw").use { raf -> raf.setLength(minSize) }
+            }
+            manager.refreshStates()
+            assertTrue(manager.isModelReady(WordLanguage.BN))
+
+            val zipBuffer = java.io.ByteArrayOutputStream()
+            val exportedBytes = com.example.data.DataTransferManager.exportOfflineVoiceModelToStream(
+                modelManager = manager,
+                language = WordLanguage.BN,
+                outputStream = zipBuffer
+            )
+            assertTrue(exportedBytes > 0L)
+
+            // Wipe model from disk and re-import strictly from exported ZIP
+            manager.deleteModel(WordLanguage.BN)
+            assertFalse(manager.isModelReady(WordLanguage.BN))
+
+            val importResult = com.example.data.DataTransferManager.importOfflineVoiceModelFromStream(
+                modelManager = manager,
+                targetLanguage = WordLanguage.BN,
+                inputStream = java.io.ByteArrayInputStream(zipBuffer.toByteArray())
+            )
+            assertTrue(importResult.success)
+            assertTrue(manager.isModelReady(WordLanguage.BN))
+
+            // Security check: ZIP with Zip-Slip + executable .so must be rejected and never extracted
+            val maliciousZip = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(maliciousZip).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("../../evil.so"))
+                zos.write("ELF_BAD".toByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("payload.dex"))
+                zos.write("DEX_BAD".toByteArray())
+                zos.closeEntry()
+            }
+            val badResult = com.example.data.DataTransferManager.importOfflineVoiceModelFromStream(
+                modelManager = manager,
+                targetLanguage = WordLanguage.EN,
+                inputStream = java.io.ByteArrayInputStream(maliciousZip.toByteArray())
+            )
+            assertFalse(badResult.success)
+            assertFalse(manager.isModelReady(WordLanguage.EN))
+            assertFalse(java.io.File(manager.modelRootDir(), "evil.so").exists())
+        } finally {
+            com.example.engine.TextStyleEngine.setCustomStyles(emptyList())
+            manager.deleteModel(WordLanguage.BN)
+            manager.deleteModel(WordLanguage.EN)
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun keyboardController_autoCorrectNeverRunsUnlessUserEnablesIt() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = KeyboardLocalCache.get(context)
+        val buffer = StringBuilder()
+
+        val target = object : KeyboardTextTarget {
+            override fun setComposing(text: String) {}
+            override fun commitText(text: String) { buffer.append(text) }
+            override fun finishComposing() {}
+            override fun deleteBeforeCursor(count: Int) {
+                val remove = count.coerceAtMost(buffer.length)
+                buffer.delete(buffer.length - remove, buffer.length)
+            }
+            override fun getCharBeforeCursor(): Char? = buffer.lastOrNull()
+            override fun getTextBeforeCursor(count: Int): String = buffer.takeLast(count).toString()
+            override fun moveCursor(delta: Int) {}
+            override fun performEnterAction() {}
+        }
+
+        val controller = KeyboardController(
+            cache = cache,
+            targetProvider = { target }
+        )
+        controller.resetAllSettings()
+
+        // 1. Auto-correct is OFF by default
+        assertFalse(controller.uiState.value.settings.autoCorrectEnabled)
+
+        // 2. English: typing "teh" + Space keeps "teh " verbatim (no auto-correct)
+        controller.setLanguage(WordLanguage.EN)
+        "teh".forEach { controller.onKeyChar(it) }
+        assertTrue(controller.uiState.value.wordSuggestions.none { it.isAutoCorrect })
+        controller.onSpace()
+        assertEquals("teh ", buffer.toString())
+
+        // 3. Banglish (AVRO_EN_BN): typing "teh" + Space does NOT auto-correct to "the"
+        buffer.clear()
+        controller.selectBanglaMode(BanglaMode.AVRO_EN_BN)
+        "teh".forEach { controller.onKeyChar(it) }
+        assertTrue(controller.uiState.value.wordSuggestions.none { it.isAutoCorrect })
+        controller.onSpace()
+        assertFalse(buffer.toString().contains("the"))
+
+        // 4. Bangla Avro: no suggestion flagged isAutoCorrect when OFF
+        buffer.clear()
+        controller.selectBanglaMode(BanglaMode.AVRO)
+        "ami".forEach { controller.onKeyChar(it) }
+        assertTrue(controller.uiState.value.wordSuggestions.none { it.isAutoCorrect })
+        controller.onSpace()
+        assertEquals("আমি ", buffer.toString())
+
+        // 5. When user explicitly enables Auto-Correct, English typo auto-corrects on Space
+        buffer.clear()
+        controller.setLanguage(WordLanguage.EN)
+        controller.updateSettings { it.copy(autoCorrectEnabled = true) }
+        "teh".forEach { controller.onKeyChar(it) }
+        assertTrue(controller.uiState.value.wordSuggestions.any { it.isAutoCorrect && it.text == "the" })
+        controller.onSpace()
+        assertEquals("the ", buffer.toString())
+
+        // 6. Turning Auto-Correct OFF again immediately stops auto-correction
+        buffer.clear()
+        controller.updateSettings { it.copy(autoCorrectEnabled = false) }
+        "teh".forEach { controller.onKeyChar(it) }
+        assertTrue(controller.uiState.value.wordSuggestions.none { it.isAutoCorrect })
+        controller.onSpace()
+        assertEquals("teh ", buffer.toString())
+    }
 }
+
 
 
 

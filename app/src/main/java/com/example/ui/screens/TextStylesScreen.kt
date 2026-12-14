@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +29,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -36,11 +41,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.DataTransferManager
 import com.example.engine.StyleCategory
 import com.example.engine.TextStyleEngine
 import com.example.engine.TextStyleItem
@@ -67,13 +75,32 @@ fun TextStylesScreen(
     activeStyleId: String
 ) {
     val context = LocalContext.current
+    val customTextStyles by viewModel.customTextStyles.collectAsState()
+    val transferBusyMessage by viewModel.transferBusyMessage.collectAsState()
     var selectedCategory by remember { mutableStateOf(StyleCategory.ENGLISH) }
     var previewInput by remember { mutableStateOf("AA keyboard বাংলা") }
     var searchQuery by remember { mutableStateOf("") }
 
-    val activeStyle = remember(activeStyleId) { TextStyleEngine.findStyle(activeStyleId) }
+    val exportFontStylesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportFontStylesByLanguage(context, uri, selectedCategory)
+        }
+    }
+    val importFontStylesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importFontStylesByLanguage(context, uri, selectedCategory)
+        }
+    }
 
-    val categoryStyles = remember(selectedCategory, searchQuery) {
+    val activeStyle = remember(activeStyleId, customTextStyles) {
+        TextStyleEngine.findStyle(activeStyleId)
+    }
+
+    val categoryStyles = remember(selectedCategory, searchQuery, customTextStyles) {
         val base = TextStyleEngine.stylesForCategory(selectedCategory)
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) base
@@ -128,7 +155,7 @@ fun TextStylesScreen(
                             Text(
                                 text = activeStyle?.name ?: "Normal (Default Font)",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontFamily = activeStyle?.visualFont?.toFontFamily()
+                                fontFamily = activeStyle?.resolveFontFamily()
                                     ?: MaterialTheme.typography.titleMedium.fontFamily
                             )
                             Text(
@@ -138,7 +165,7 @@ fun TextStylesScreen(
                                     "100 styles ready: 50 English + 25 বাংলা + 25 Other"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = activeStyle?.visualFont?.toFontFamily() ?: BanglaBodyFontFamily,
+                                fontFamily = activeStyle?.resolveFontFamily() ?: BanglaBodyFontFamily,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -207,6 +234,85 @@ fun TextStylesScreen(
                 }
             }
 
+            // Language-scoped Font Style Import & Export Controls
+            val selectedLangLabel = DataTransferManager.languageDisplayName(selectedCategory)
+            val isTransferBusy = transferBusyMessage != null
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        exportFontStylesLauncher.launch(
+                            DataTransferManager.suggestedFontExportFileName(selectedCategory)
+                        )
+                    },
+                    enabled = !isTransferBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("styles_export_lang_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FileUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "$selectedLangLabel এক্সপোর্ট",
+                        fontFamily = BanglaBodyFontFamily,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Button(
+                    onClick = {
+                        importFontStylesLauncher.launch(
+                            arrayOf(
+                                "application/json",
+                                "font/ttf",
+                                "font/otf",
+                                "application/x-font-ttf",
+                                "application/octet-stream",
+                                "*/*"
+                            )
+                        )
+                    },
+                    enabled = !isTransferBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("styles_import_lang_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FileDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "$selectedLangLabel ইমপোর্ট (.ttf/.json)",
+                        fontFamily = BanglaBodyFontFamily,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (transferBusyMessage != null) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                )
+            }
+
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -234,7 +340,10 @@ fun TextStylesScreen(
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("AA keyboard Style", transformed))
                             Toast.makeText(context, "Copied styled text", Toast.LENGTH_SHORT).show()
-                        }
+                        },
+                        onDelete = if (styleItem.isCustom) {
+                            { viewModel.deleteCustomTextStyle(styleItem.id) }
+                        } else null
                     )
                 }
             }
@@ -248,7 +357,8 @@ private fun StylePreviewCard(
     sampleText: String,
     isSelected: Boolean,
     onSelect: () -> Unit,
-    onCopy: () -> Unit
+    onCopy: () -> Unit,
+    onDelete: (() -> Unit)? = null
 ) {
     val rendered = remember(item.id, sampleText) { item.apply(sampleText) }
 
@@ -282,7 +392,7 @@ private fun StylePreviewCard(
                 Text(
                     text = rendered,
                     fontSize = 18.sp,
-                    fontFamily = item.visualFont.toFontFamily(),
+                    fontFamily = item.resolveFontFamily(),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -296,8 +406,25 @@ private fun StylePreviewCard(
                         text = item.name,
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = BanglaBodyFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    if (item.isCustom) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Imported",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     if (isSelected) {
                         Box(
                             modifier = Modifier
@@ -317,6 +444,19 @@ private fun StylePreviewCard(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onDelete != null) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_custom_style_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete imported style",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
                 IconButton(onClick = onCopy) {
                     Icon(
                         imageVector = Icons.Default.ContentCopy,

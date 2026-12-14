@@ -321,7 +321,11 @@ internal fun InKeyboardSettingsPanel(
 
                     item {
                         InKeyboardSwitchRow(
-                            title = "অটো-কারেক্ট (Bilingual Auto-Correct)",
+                            title = if (settings.autoCorrectEnabled) {
+                                "অটো-কারেকশন চালু (Auto-Correct ON)"
+                            } else {
+                                "অটো-কারেকশন বন্ধ (Auto-Correct OFF)"
+                            },
                             checked = settings.autoCorrectEnabled,
                             palette = palette,
                             tag = "ime_setting_autocorrect",

@@ -296,11 +296,13 @@ fun StudioSandboxScreen(
     val backgroundConfig by viewModel.backgroundConfig.collectAsState()
     val ergonomicsConfig by viewModel.ergonomicsConfig.collectAsState()
     val clipboardHistory by viewModel.clipboardHistory.collectAsState()
+    val customTextStyles by viewModel.customTextStyles.collectAsState()
     LaunchedEffect(
         settings,
         customThemes,
         dictState,
         activeTextStyleId,
+        customTextStyles,
         hideConfig,
         backgroundConfig,
         ergonomicsConfig,
@@ -324,10 +326,10 @@ fun StudioSandboxScreen(
     val palette = remember(settings, customThemes) {
         PresetKeyboardThemes.resolvePalette(settings, customThemes)
     }
-    val activeStyle = remember(keyboardState.activeTextStyleId) {
+    val activeStyle = remember(keyboardState.activeTextStyleId, customTextStyles) {
         TextStyleEngine.findStyle(keyboardState.activeTextStyleId)
     }
-    val sandboxFontFamily = activeStyle?.visualFont?.toFontFamily() ?: BanglaBodyFontFamily
+    val sandboxFontFamily = activeStyle?.resolveFontFamily() ?: BanglaBodyFontFamily
 
     Column(
         modifier = Modifier

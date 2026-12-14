@@ -222,13 +222,15 @@ class BornoInputMethodService : InputMethodService(),
                 val cachedErgonomics by cache.ergonomicsConfig.collectAsState()
                 val cachedClipboard by cache.clipboardHistory.collectAsState()
                 val cachedCustomPhrases by cache.customPhrases.collectAsState()
+                val cachedCustomTextStyles by cache.customTextStyles.collectAsState()
                 LaunchedEffect(
                     cachedSettings,
                     cachedCustomThemes,
                     cachedBackground,
                     cachedErgonomics,
                     cachedClipboard,
-                    cachedCustomPhrases
+                    cachedCustomPhrases,
+                    cachedCustomTextStyles
                 ) {
                     controller.syncFromCache()
                 }

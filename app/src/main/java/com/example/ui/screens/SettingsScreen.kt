@@ -27,8 +27,12 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,12 +67,14 @@ import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.BanglaMode
+import com.example.data.DataTransferManager
 import com.example.data.KeyboardHeightPreset
 import com.example.data.KeyboardLanguageOption
 import com.example.data.KeyboardSettings
 import com.example.data.OneHandedMode
 import com.example.data.SuggestionCorrectionLevel
 import com.example.data.WordLanguage
+import com.example.engine.StyleCategory
 import com.example.ime.OfflineModelDownloadState
 import com.example.ime.OfflineVoiceModelManager
 import com.example.ui.BornoStudioViewModel
@@ -90,8 +96,53 @@ fun SettingsScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val hideConfig by viewModel.hideConfig.collectAsState()
     val ergonomicsConfig by viewModel.ergonomicsConfig.collectAsState()
+    val clipboardHistory by viewModel.clipboardHistory.collectAsState()
+    val customTextStyles by viewModel.customTextStyles.collectAsState()
+    val transferBusyMessage by viewModel.transferBusyMessage.collectAsState()
     val offlineModelManager = remember(context) { OfflineVoiceModelManager.get(context) }
     val offlineModelStates by offlineModelManager.states.collectAsState()
+
+    var selectedFontTransferCategory by remember { mutableStateOf(StyleCategory.BANGLA) }
+    var pendingVoiceTransferLang by remember { mutableStateOf(WordLanguage.BN) }
+
+    val exportClipboardLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportPinnedClipboard(context, uri)
+    }
+    val importClipboardLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importPinnedClipboard(context, uri)
+    }
+    val exportFontStylesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportFontStylesByLanguage(context, uri, selectedFontTransferCategory)
+        }
+    }
+    val importFontStylesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importFontStylesByLanguage(context, uri, selectedFontTransferCategory)
+        }
+    }
+    val exportVoiceModelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportOfflineVoiceModel(context, uri, pendingVoiceTransferLang)
+        }
+    }
+    val importVoiceModelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importOfflineVoiceModel(context, uri, pendingVoiceTransferLang)
+        }
+    }
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -223,8 +274,12 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingToggleRow(
-                        title = "Bilingual Auto-Correct",
-                        subtitle = "Automatically correct English & Bangla typos on Space",
+                        title = "অটো-কারেকশন (Auto-Correct)",
+                        subtitle = if (settings.autoCorrectEnabled) {
+                            "চালু আছে — স্পেস চাপলে বানান স্বয়ংক্রিয়ভাবে ঠিক হবে"
+                        } else {
+                            "বন্ধ আছে — আপনি চালু না করলে কোনো শব্দ স্বয়ংক্রিয়ভাবে পরিবর্তন হবে না"
+                        },
                         checked = settings.autoCorrectEnabled,
                         tag = "toggle_auto_correct",
                         onCheckedChange = { checked ->
@@ -658,6 +713,319 @@ fun SettingsScreen(
                                         .fillMaxWidth()
                                         .height(6.dp)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Import & Export Center (Pinned Clipboard, Language Font Styles, Sherpa-ONNX Offline Voice)
+            val isTransferBusy = transferBusyMessage != null
+            val pinnedClipboardCount = remember(clipboardHistory) {
+                clipboardHistory.count { it.isPinned }
+            }
+            val customStyleCountForSelectedLang = remember(customTextStyles, selectedFontTransferCategory) {
+                customTextStyles.count { it.category == selectedFontTransferCategory }
+            }
+
+            Text(
+                text = "ইমপোর্ট ও এক্সপোর্ট (Import & Export)",
+                style = MaterialTheme.typography.titleMedium,
+                fontFamily = BanglaBodyFontFamily
+            )
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (transferBusyMessage != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = transferBusyMessage.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontFamily = BanglaBodyFontFamily
+                            )
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                            )
+                        }
+                    }
+
+                    // 1. Pinned Clipboard ONLY
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.ContentPaste,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "ক্লিপবোর্ড (শুধুমাত্র পিন করা আইটেম)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                                Text(
+                                    text = "বর্তমানে ${pinnedClipboardCount}টি পিন করা আইটেম আছে • পিন না করা আইটেম এক্সপোর্ট হবে না",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    exportClipboardLauncher.launch("aa_keyboard_pinned_clipboard.json")
+                                },
+                                enabled = !isTransferBusy && pinnedClipboardCount > 0,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("export_pinned_clipboard_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FileUpload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("এক্সপোর্ট", fontFamily = BanglaBodyFontFamily)
+                            }
+                            Button(
+                                onClick = {
+                                    importClipboardLauncher.launch(
+                                        arrayOf("application/json", "text/plain", "*/*")
+                                    )
+                                },
+                                enabled = !isTransferBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("import_pinned_clipboard_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FileDownload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("ইমপোর্ট", fontFamily = BanglaBodyFontFamily)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                    // 2. Font Styles by Language
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.FontDownload,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "ফন্ট স্টাইল (ভাষা অনুযায়ী)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                                Text(
+                                    text = "${DataTransferManager.languageDisplayName(selectedFontTransferCategory)} ভাষায় কাস্টম ফন্ট: ${customStyleCountForSelectedLang}টি • .json প্যাক অথবা .ttf/.otf ফন্ট ইমপোর্ট করুন",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StyleCategory.entries.forEach { category ->
+                                val countForCat = customTextStyles.count { it.category == category }
+                                FilterChip(
+                                    selected = selectedFontTransferCategory == category,
+                                    onClick = { selectedFontTransferCategory = category },
+                                    label = {
+                                        val langLabel = DataTransferManager.languageDisplayName(category)
+                                        Text(
+                                            text = if (countForCat > 0) "$langLabel ($countForCat)" else langLabel,
+                                            fontFamily = BanglaBodyFontFamily
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("transfer_font_lang_${category.name.lowercase()}")
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    exportFontStylesLauncher.launch(
+                                        DataTransferManager.suggestedFontExportFileName(selectedFontTransferCategory)
+                                    )
+                                },
+                                enabled = !isTransferBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("export_font_styles_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FileUpload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("এক্সপোর্ট (.json)", fontFamily = BanglaBodyFontFamily)
+                            }
+                            Button(
+                                onClick = {
+                                    importFontStylesLauncher.launch(
+                                        arrayOf(
+                                            "application/json",
+                                            "font/ttf",
+                                            "font/otf",
+                                            "application/x-font-ttf",
+                                            "application/octet-stream",
+                                            "*/*"
+                                        )
+                                    )
+                                },
+                                enabled = !isTransferBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("import_font_styles_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FileDownload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("ইমপোর্ট", fontFamily = BanglaBodyFontFamily)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                    // 3. Offline Voice Model (Sherpa-ONNX) by Language
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "অফলাইন ভয়েস মডেল (Sherpa-ONNX)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                                Text(
+                                    text = "ডাউনলোড করা মডেল .zip হিসেবে ব্যাকআপ করুন অথবা অন্য ফোন থেকে সরাসরি ইমপোর্ট করুন",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                            }
+                        }
+
+                        listOf(WordLanguage.BN, WordLanguage.EN).forEach { lang ->
+                            val dlState = offlineModelStates[lang] ?: OfflineModelDownloadState.NotDownloaded
+                            val isReady = dlState is OfflineModelDownloadState.Ready
+                            val langTitle = if (lang == WordLanguage.BN) "বাংলা ভয়েস মডেল" else "English Voice Model"
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = if (isReady) "$langTitle • প্রস্তুত" else "$langTitle • ডাউনলোড করা নেই",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isReady) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            pendingVoiceTransferLang = lang
+                                            exportVoiceModelLauncher.launch(
+                                                DataTransferManager.suggestedVoiceExportFileName(lang)
+                                            )
+                                        },
+                                        enabled = !isTransferBusy && isReady,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("export_offline_voice_${lang.name.lowercase()}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FileUpload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("এক্সপোর্ট (.zip)", fontFamily = BanglaBodyFontFamily)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            pendingVoiceTransferLang = lang
+                                            importVoiceModelLauncher.launch(
+                                                arrayOf(
+                                                    "application/zip",
+                                                    "application/x-zip-compressed",
+                                                    "application/octet-stream",
+                                                    "*/*"
+                                                )
+                                            )
+                                        },
+                                        enabled = !isTransferBusy,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("import_offline_voice_${lang.name.lowercase()}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FileDownload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("ইমপোর্ট (.zip)", fontFamily = BanglaBodyFontFamily)
+                                    }
+                                }
                             }
                         }
                     }

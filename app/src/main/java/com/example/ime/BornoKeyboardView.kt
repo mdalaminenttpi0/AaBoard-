@@ -159,10 +159,10 @@ fun BornoKeyboardView(
             }
         }
     }
-    val activeStyle = remember(uiState.activeTextStyleId) {
+    val activeStyle = remember(uiState.activeTextStyleId, TextStyleEngine.allStyles.size) {
         TextStyleEngine.findStyle(uiState.activeTextStyleId)
     }
-    val activeKeyFont = activeStyle?.visualFont?.toFontFamily()
+    val activeKeyFont = activeStyle?.resolveFontFamily()
     var hiddenPopup by remember { mutableStateOf<HiddenKeyPopupState?>(null) }
     var rootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var activeKeyPreview by remember { mutableStateOf<KeyPreviewInfo?>(null) }
@@ -1026,7 +1026,8 @@ private fun StylesDrawerPanel(
     onBackToAlpha: () -> Unit
 ) {
     var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
-    val styles = remember(selectedCategory) { TextStyleEngine.stylesForCategory(selectedCategory) }
+    val customCount = TextStyleEngine.getCustomStyles(selectedCategory).size
+    val styles = remember(selectedCategory, customCount) { TextStyleEngine.stylesForCategory(selectedCategory) }
     val sampleText = if (selectedCategory == StyleCategory.BANGLA) "বাংলা ফন্ট" else "AA keyboard"
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1121,7 +1122,7 @@ private fun StylesDrawerPanel(
                             text = item.apply(sampleText),
                             color = palette.keyTextColor,
                             fontSize = 15.sp,
-                            fontFamily = item.visualFont.toFontFamily(),
+                            fontFamily = item.resolveFontFamily(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

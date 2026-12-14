@@ -2,12 +2,16 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.engine.CustomTextStyleRecord
+import com.example.engine.StyleCategory
 import com.example.engine.TextStyleEngine
+import com.example.engine.VisualFontChoice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 /**
@@ -61,7 +65,11 @@ class KeyboardLocalCache private constructor(context: Context) {
     private val _customPhrases = MutableStateFlow(loadCustomPhrasesFromPrefs())
     val customPhrases: StateFlow<List<String>> = _customPhrases.asStateFlow()
 
+    private val _customTextStyles = MutableStateFlow(loadCustomTextStylesFromPrefs())
+    val customTextStyles: StateFlow<List<CustomTextStyleRecord>> = _customTextStyles.asStateFlow()
+
     init {
+        TextStyleEngine.setCustomStyles(_customTextStyles.value)
         seedStarterLocalDictionaryIfEmpty()
         seedStarterClipboardIfEmpty()
         migrateQuickEmojiHiddenDefault()
@@ -208,16 +216,66 @@ class KeyboardLocalCache private constructor(context: Context) {
             timestampMillis = System.currentTimeMillis()
         )
         val withoutDuplicate = current.filterNot { it.text == text }
-        val sorted = (listOf(updatedItem) + withoutDuplicate)
-            .sortedWith(compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestampMillis })
-            .take(MAX_CLIPBOARD_ITEMS)
+        val sorted = trimClipboardPreservingPinned(listOf(updatedItem) + withoutDuplicate)
         updateClipboardHistory(sorted)
     }
 
+    fun getPinnedClipboardItems(): List<ClipboardItem> =
+        _clipboardHistory.value.filter { it.isPinned }
+
+    /**
+     * Imports items strictly as pinned clipboard entries, deduplicating by exact text and
+     * upgrading existing unpinned duplicates to pinned. Returns count of added/pinned entries.
+     */
+    fun importPinnedClipboardItems(imported: List<ClipboardItem>): Int {
+        if (imported.isEmpty()) return 0
+        val current = _clipboardHistory.value.toMutableList()
+        var addedOrPromoted = 0
+        var baseTimestamp = System.currentTimeMillis()
+        for (entry in imported) {
+            val cleanText = entry.text.trim()
+            if (cleanText.isEmpty()) continue
+            val existingIdx = current.indexOfFirst { it.text == cleanText }
+            if (existingIdx >= 0) {
+                val existing = current[existingIdx]
+                if (!existing.isPinned) {
+                    current[existingIdx] = existing.copy(isPinned = true)
+                    addedOrPromoted++
+                }
+            } else {
+                val ts = if (entry.timestampMillis > 0L) entry.timestampMillis else baseTimestamp--
+                current.add(
+                    ClipboardItem(
+                        id = entry.id.ifBlank { "clip_${UUID.randomUUID().toString().take(8)}" },
+                        text = cleanText,
+                        isPinned = true,
+                        timestampMillis = ts
+                    )
+                )
+                addedOrPromoted++
+            }
+        }
+        val sorted = trimClipboardPreservingPinned(current)
+        updateClipboardHistory(sorted)
+        return addedOrPromoted
+    }
+
+    private fun trimClipboardPreservingPinned(items: List<ClipboardItem>): List<ClipboardItem> {
+        val sorted = items.sortedWith(
+            compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestampMillis }
+        )
+        val pinned = sorted.filter { it.isPinned }.take(MAX_PINNED_CLIPBOARD_ITEMS)
+        val unpinnedQuota = (MAX_CLIPBOARD_ITEMS - pinned.size).coerceAtLeast(0)
+        val unpinned = sorted.filterNot { it.isPinned }.take(unpinnedQuota)
+        return pinned + unpinned
+    }
+
     fun toggleClipboardPin(itemId: String) {
-        val updated = _clipboardHistory.value.map { item ->
-            if (item.id == itemId) item.copy(isPinned = !item.isPinned) else item
-        }.sortedWith(compareByDescending<ClipboardItem> { it.isPinned }.thenByDescending { it.timestampMillis })
+        val updated = trimClipboardPreservingPinned(
+            _clipboardHistory.value.map { item ->
+                if (item.id == itemId) item.copy(isPinned = !item.isPinned) else item
+            }
+        )
         updateClipboardHistory(updated)
     }
 
@@ -232,6 +290,52 @@ class KeyboardLocalCache private constructor(context: Context) {
     private fun updateClipboardHistory(items: List<ClipboardItem>) {
         _clipboardHistory.value = items
         saveClipboardHistory(items)
+    }
+
+    fun upsertCustomTextStyles(incoming: List<CustomTextStyleRecord>): Int {
+        if (incoming.isEmpty()) return 0
+        val current = _customTextStyles.value.toMutableList()
+        var count = 0
+        for (style in incoming) {
+            val cleanName = style.name.trim()
+            if (cleanName.isEmpty()) continue
+            val normalized = style.copy(
+                id = style.id.ifBlank { "custom_${style.category.name.lowercase()}_${UUID.randomUUID().toString().take(8)}" },
+                name = cleanName
+            )
+            val existingIdx = current.indexOfFirst {
+                it.id == normalized.id ||
+                    (it.category == normalized.category && it.name.equals(normalized.name, ignoreCase = true))
+            }
+            if (existingIdx >= 0) {
+                current[existingIdx] = normalized
+            } else {
+                current.add(0, normalized)
+            }
+            count++
+        }
+        val trimmed = current.take(MAX_CUSTOM_TEXT_STYLES)
+        _customTextStyles.value = trimmed
+        TextStyleEngine.setCustomStyles(trimmed)
+        saveCustomTextStyles(trimmed)
+        return count
+    }
+
+    fun deleteCustomTextStyle(styleId: String) {
+        val existing = _customTextStyles.value.firstOrNull { it.id == styleId } ?: return
+        existing.customFontPath?.let { path ->
+            runCatching {
+                val file = File(path)
+                if (file.exists()) file.delete()
+            }
+        }
+        val updated = _customTextStyles.value.filterNot { it.id == styleId }
+        _customTextStyles.value = updated
+        TextStyleEngine.setCustomStyles(updated)
+        saveCustomTextStyles(updated)
+        if (_activeTextStyleId.value == styleId) {
+            setActiveTextStyle(TextStyleEngine.NORMAL_STYLE_ID)
+        }
     }
 
     private fun migrateQuickEmojiHiddenDefault() {
@@ -462,7 +566,7 @@ class KeyboardLocalCache private constructor(context: Context) {
             customKeyBgHex = prefs.getString(KEY_KEY_BG_HEX, "#1E293B") ?: "#1E293B",
             customKeyTextHex = prefs.getString(KEY_KEY_TEXT_HEX, "#F8FAFC") ?: "#F8FAFC",
             banglaMode = prefs.getString(KEY_BANGLA_MODE, BanglaMode.AVRO.name) ?: BanglaMode.AVRO.name,
-            autoCorrectEnabled = prefs.getBoolean(KEY_AUTO_CORRECT, true),
+            autoCorrectEnabled = prefs.getBoolean(KEY_AUTO_CORRECT, false),
             emojiSuggestionsEnabled = prefs.getBoolean(KEY_EMOJI_SUGGEST, false),
             voiceTypingEnabled = prefs.getBoolean(KEY_VOICE_TYPING, true),
             hapticEnabled = prefs.getBoolean(KEY_HAPTIC, true),
@@ -601,6 +705,72 @@ class KeyboardLocalCache private constructor(context: Context) {
         prefs.edit().putString(KEY_CLIPBOARD_JSON, arr.toString()).apply()
     }
 
+    private fun saveCustomTextStyles(styles: List<CustomTextStyleRecord>) {
+        val arr = JSONArray()
+        styles.forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("name", s.name)
+                    put("category", s.category.name)
+                    put("visualFont", s.visualFont.name)
+                    put("prefix", s.prefix)
+                    put("suffix", s.suffix)
+                    put("separator", s.separator)
+                    if (s.combiningMarkCodePoint != null) {
+                        put("combiningMarkCodePoint", s.combiningMarkCodePoint)
+                    }
+                    if (!s.customFontPath.isNullOrBlank()) {
+                        put("customFontPath", s.customFontPath)
+                    }
+                }
+            )
+        }
+        prefs.edit().putString(KEY_CUSTOM_TEXT_STYLES_JSON, arr.toString()).apply()
+    }
+
+    private fun loadCustomTextStylesFromPrefs(): List<CustomTextStyleRecord> {
+        val raw = prefs.getString(KEY_CUSTOM_TEXT_STYLES_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim()
+                    if (id.isEmpty() || name.isEmpty()) continue
+                    val category = enumValues<StyleCategory>()
+                        .firstOrNull { it.name == obj.optString("category") }
+                        ?: StyleCategory.ENGLISH
+                    val visualFont = enumValues<VisualFontChoice>()
+                        .firstOrNull { it.name == obj.optString("visualFont") }
+                        ?: if (category == StyleCategory.BANGLA) VisualFontChoice.BANGLA_NOTO else VisualFontChoice.DEFAULT_BODY
+                    val mark = if (obj.has("combiningMarkCodePoint") && !obj.isNull("combiningMarkCodePoint")) {
+                        obj.optInt("combiningMarkCodePoint").takeIf { it in 0x0300..0x036F }
+                    } else {
+                        null
+                    }
+                    val fontPath = obj.optString("customFontPath").takeIf { it.isNotBlank() && File(it).exists() }
+                    add(
+                        CustomTextStyleRecord(
+                            id = id,
+                            name = name,
+                            category = category,
+                            visualFont = visualFont,
+                            prefix = obj.optString("prefix"),
+                            suffix = obj.optString("suffix"),
+                            separator = obj.optString("separator"),
+                            combiningMarkCodePoint = mark,
+                            customFontPath = fontPath
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun loadClipboardHistoryFromPrefs(): List<ClipboardItem> {
         val raw = prefs.getString(KEY_CLIPBOARD_JSON, null) ?: return emptyList()
         return try {
@@ -734,7 +904,10 @@ class KeyboardLocalCache private constructor(context: Context) {
         private const val KEY_RECENT_EMOJIS_JSON = "recent_emojis_json"
         private const val KEY_LEARNED_WORDS_JSON = "learned_words_json"
         private const val KEY_CUSTOM_PHRASES_JSON = "custom_phrases_json"
+        private const val KEY_CUSTOM_TEXT_STYLES_JSON = "custom_text_styles_json"
         private const val MAX_CLIPBOARD_ITEMS = 20
+        private const val MAX_PINNED_CLIPBOARD_ITEMS = 100
+        private const val MAX_CUSTOM_TEXT_STYLES = 60
         private const val MAX_RECENT_EMOJIS = 24
         private const val MAX_LEARNED_WORDS = 250
         private const val MAX_CUSTOM_PHRASES = 30

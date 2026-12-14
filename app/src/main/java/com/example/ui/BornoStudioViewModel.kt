@@ -9,6 +9,7 @@ import com.example.data.BanglaMode
 import com.example.data.BornoSyncRepository
 import com.example.data.ClipboardItem
 import com.example.data.CustomTheme
+import com.example.data.DataTransferManager
 import com.example.data.DictionaryEntry
 import com.example.data.KeyStyle
 import com.example.data.KeyboardBackgroundConfig
@@ -19,6 +20,8 @@ import com.example.data.KeyboardLanguageOption
 import com.example.data.KeyboardLocalCache
 import com.example.data.KeyboardSettings
 import com.example.data.WordLanguage
+import com.example.engine.CustomTextStyleRecord
+import com.example.engine.StyleCategory
 import com.example.engine.TextStyleEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -46,6 +49,7 @@ class BornoStudioViewModel(
 ) : ViewModel() {
 
     val activeTextStyleId: StateFlow<String> = cache.activeTextStyleId
+    val customTextStyles: StateFlow<List<CustomTextStyleRecord>> = cache.customTextStyles
     val hideConfig: StateFlow<KeyboardHideConfig> = cache.hideConfig
     val backgroundConfig: StateFlow<KeyboardBackgroundConfig> = cache.backgroundConfig
     val ergonomicsConfig: StateFlow<KeyboardErgonomicsConfig> = cache.ergonomicsConfig
@@ -142,6 +146,9 @@ class BornoStudioViewModel(
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _transferBusyMessage = MutableStateFlow<String?>(null)
+    val transferBusyMessage: StateFlow<String?> = _transferBusyMessage.asStateFlow()
 
     init {
         if (currentUserId != null && repository != null) {
@@ -411,6 +418,85 @@ class BornoStudioViewModel(
     fun addClipboardText(text: String) {
         cache.addClipboardText(text)
         _statusMessage.value = "Copied to AA keyboard Clipboard"
+    }
+
+    fun deleteCustomTextStyle(styleId: String) {
+        cache.deleteCustomTextStyle(styleId)
+        _statusMessage.value = "ইমপোর্ট করা ফন্ট স্টাইল মুছে ফেলা হয়েছে"
+    }
+
+    fun exportPinnedClipboard(context: Context, uri: Uri) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _transferBusyMessage.value = "পিন করা ক্লিপবোর্ড এক্সপোর্ট হচ্ছে…"
+            val result = withContext(Dispatchers.IO) {
+                DataTransferManager.exportPinnedClipboardToUri(appContext, uri, cache)
+            }
+            _transferBusyMessage.value = null
+            _statusMessage.value = result.message
+        }
+    }
+
+    fun importPinnedClipboard(context: Context, uri: Uri) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _transferBusyMessage.value = "পিন করা ক্লিপবোর্ড ইমপোর্ট হচ্ছে…"
+            val result = withContext(Dispatchers.IO) {
+                DataTransferManager.importPinnedClipboardFromUri(appContext, uri, cache)
+            }
+            _transferBusyMessage.value = null
+            _statusMessage.value = result.message
+        }
+    }
+
+    fun exportFontStylesByLanguage(context: Context, uri: Uri, category: StyleCategory) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _transferBusyMessage.value = "${DataTransferManager.languageDisplayName(category)} ফন্ট স্টাইল এক্সপোর্ট হচ্ছে…"
+            val result = withContext(Dispatchers.IO) {
+                DataTransferManager.exportFontStylesByLanguageToUri(appContext, uri, category, cache)
+            }
+            _transferBusyMessage.value = null
+            _statusMessage.value = result.message
+        }
+    }
+
+    fun importFontStylesByLanguage(context: Context, uri: Uri, category: StyleCategory) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _transferBusyMessage.value = "${DataTransferManager.languageDisplayName(category)} ফন্ট স্টাইল ইমপোর্ট হচ্ছে…"
+            val result = withContext(Dispatchers.IO) {
+                DataTransferManager.importFontStylesByLanguageFromUri(appContext, uri, category, cache)
+            }
+            _transferBusyMessage.value = null
+            _statusMessage.value = result.message
+        }
+    }
+
+    fun exportOfflineVoiceModel(context: Context, uri: Uri, language: WordLanguage) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val langLabel = if (language == WordLanguage.BN) "বাংলা" else "English"
+            _transferBusyMessage.value = "$langLabel অফলাইন ভয়েস মডেল (.zip) এক্সপোর্ট হচ্ছে…"
+            val result = withContext(Dispatchers.IO) {
+                DataTransferManager.exportOfflineVoiceModelToUri(appContext, uri, language)
+            }
+            _transferBusyMessage.value = null
+            _statusMessage.value = result.message
+        }
+    }
+
+    fun importOfflineVoiceModel(context: Context, uri: Uri, language: WordLanguage) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val langLabel = if (language == WordLanguage.BN) "বাংলা" else "English"
+            _transferBusyMessage.value = "$langLabel অফলাইন ভয়েস মডেল (.zip) ইমপোর্ট হচ্ছে…"
+            val result = withContext(Dispatchers.IO) {
+                DataTransferManager.importOfflineVoiceModelFromUri(appContext, uri, language)
+            }
+            _transferBusyMessage.value = null
+            _statusMessage.value = result.message
+        }
     }
 
     private companion object {

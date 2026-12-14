@@ -1,5 +1,6 @@
 package com.example.engine
 
+import android.graphics.Typeface
 import androidx.compose.ui.text.font.FontFamily
 import com.example.ui.theme.BalooDa2FontFamily
 import com.example.ui.theme.BanglaBodyFontFamily
@@ -11,6 +12,8 @@ import com.example.ui.theme.HindSiliguriFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PacificoFontFamily
 import com.example.ui.theme.PlayfairFontFamily
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 enum class StyleCategory(val label: String) {
     ENGLISH("English (50)"),
@@ -44,15 +47,31 @@ enum class VisualFontChoice {
     }
 }
 
+data class CustomTextStyleRecord(
+    val id: String,
+    val name: String,
+    val category: StyleCategory,
+    val visualFont: VisualFontChoice = VisualFontChoice.DEFAULT_BODY,
+    val prefix: String = "",
+    val suffix: String = "",
+    val separator: String = "",
+    val combiningMarkCodePoint: Int? = null,
+    val customFontPath: String? = null
+)
+
 data class TextStyleItem(
     val id: String,
     val name: String,
     val category: StyleCategory,
     val visualFont: VisualFontChoice,
     val isWordWrapper: Boolean = false,
+    val isCustom: Boolean = false,
+    val customFontPath: String? = null,
     private val transformFn: (String) -> String
 ) {
     fun apply(input: String): String = if (input.isEmpty()) "" else transformFn(input)
+
+    fun resolveFontFamily(): FontFamily = TextStyleEngine.resolveFontFamily(this)
 }
 
 /**
@@ -592,17 +611,93 @@ object TextStyleEngine {
         }
     )
 
-    val allStyles: List<TextStyleItem> = englishStyles + banglaStyles + otherStyles
+    private val builtInStyles: List<TextStyleItem> = englishStyles + banglaStyles + otherStyles
+
+    private val customTypefaceCache = ConcurrentHashMap<String, FontFamily>()
+
+    @Volatile
+    private var registeredCustomRecords: List<CustomTextStyleRecord> = emptyList()
+
+    @Volatile
+    private var registeredCustomItems: List<TextStyleItem> = emptyList()
+
+    val allStyles: List<TextStyleItem>
+        get() = if (registeredCustomItems.isEmpty()) builtInStyles else builtInStyles + registeredCustomItems
+
+    fun setCustomStyles(records: List<CustomTextStyleRecord>) {
+        registeredCustomRecords = records
+        registeredCustomItems = records.map { record -> toTextStyleItem(record) }
+        val validPaths = records.mapNotNull { it.customFontPath }.toSet()
+        customTypefaceCache.keys.retainAll(validPaths)
+    }
+
+    fun getCustomStyles(category: StyleCategory? = null): List<CustomTextStyleRecord> {
+        val all = registeredCustomRecords
+        return if (category == null) all else all.filter { it.category == category }
+    }
+
+    fun resolveFontFamily(item: TextStyleItem): FontFamily {
+        val path = item.customFontPath
+        if (!path.isNullOrBlank()) {
+            customTypefaceCache[path]?.let { return it }
+            val loaded = runCatching {
+                val file = File(path)
+                if (file.exists() && file.isFile && file.length() > 128L) {
+                    FontFamily(Typeface.createFromFile(file))
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (loaded != null) {
+                customTypefaceCache[path] = loaded
+                return loaded
+            }
+        }
+        return item.visualFont.toFontFamily()
+    }
+
+    private fun toTextStyleItem(record: CustomTextStyleRecord): TextStyleItem {
+        val markChar = record.combiningMarkCodePoint
+            ?.takeIf { it in 0x0300..0x036F }
+            ?.toChar()
+        val hasWrapper = record.prefix.isNotEmpty() || record.suffix.isNotEmpty()
+        return TextStyleItem(
+            id = record.id,
+            name = record.name,
+            category = record.category,
+            visualFont = record.visualFont,
+            isWordWrapper = hasWrapper,
+            isCustom = true,
+            customFontPath = record.customFontPath
+        ) { input ->
+            var transformed = input
+            if (markChar != null) {
+                transformed = combining(transformed, markChar)
+            }
+            if (record.separator.isNotEmpty()) {
+                transformed = splitGraphemeClusters(transformed).joinToString(record.separator)
+            }
+            if (hasWrapper) {
+                transformed = "${record.prefix}$transformed${record.suffix}"
+            }
+            transformed
+        }
+    }
 
     fun findStyle(styleId: String): TextStyleItem? {
         if (styleId == NORMAL_STYLE_ID || styleId.isBlank()) return null
-        return allStyles.firstOrNull { it.id == styleId }
+        return registeredCustomItems.firstOrNull { it.id == styleId }
+            ?: builtInStyles.firstOrNull { it.id == styleId }
     }
 
-    fun stylesForCategory(category: StyleCategory): List<TextStyleItem> = when (category) {
-        StyleCategory.ENGLISH -> englishStyles
-        StyleCategory.BANGLA -> banglaStyles
-        StyleCategory.OTHER -> otherStyles
+    fun stylesForCategory(category: StyleCategory): List<TextStyleItem> {
+        val customForCat = registeredCustomItems.filter { it.category == category }
+        val builtInForCat = when (category) {
+            StyleCategory.ENGLISH -> englishStyles
+            StyleCategory.BANGLA -> banglaStyles
+            StyleCategory.OTHER -> otherStyles
+        }
+        return if (customForCat.isEmpty()) builtInForCat else customForCat + builtInForCat
     }
 
     fun applyStyle(text: String, styleId: String): String {
