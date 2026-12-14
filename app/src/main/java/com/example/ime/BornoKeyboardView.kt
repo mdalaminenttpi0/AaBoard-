@@ -206,7 +206,7 @@ fun BornoKeyboardView(
         }
     }
     val effectivePalette = if (bgBitmap != null || bgConfig.hasAnimation) {
-        palette.copy(keyBgAlpha = bgConfig.keyBgAlpha.coerceIn(0.30f, 1f))
+        palette.copy(keyBgAlpha = bgConfig.keyBgAlpha.coerceIn(0.25f, 1f))
     } else {
         palette
     }
@@ -248,7 +248,7 @@ fun BornoKeyboardView(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(palette.surfaceColor.copy(alpha = bgConfig.overlayAlpha.coerceIn(0f, 0.85f)))
+                    .background(palette.surfaceColor.copy(alpha = bgConfig.overlayAlpha.coerceIn(0f, 0.88f)))
             )
         }
 
@@ -740,7 +740,10 @@ fun BornoKeyboardView(
             val bubbleH = 50.dp
             val bubbleWPx = with(density) { bubbleW.toPx() }
             val bubbleHPx = with(density) { bubbleH.toPx() }
-            val offsetX = (preview.centerX - bubbleWPx / 2f).roundToInt().coerceAtLeast(4)
+            val maxOffsetX = rootCoordinates?.size?.width?.let { w ->
+                (w - bubbleWPx.roundToInt() - 4).coerceAtLeast(4)
+            } ?: Int.MAX_VALUE
+            val offsetX = (preview.centerX - bubbleWPx / 2f).roundToInt().coerceIn(4, maxOffsetX)
             val offsetY = (preview.topY - bubbleHPx - with(density) { 4.dp.toPx() })
                 .roundToInt()
                 .coerceAtLeast(2)

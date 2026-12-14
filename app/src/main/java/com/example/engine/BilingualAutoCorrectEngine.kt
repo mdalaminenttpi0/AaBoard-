@@ -255,14 +255,14 @@ object BilingualAutoCorrectEngine {
                 }
             }
 
-        // 5. Fuzzy edit-distance correction if no exact word match
+        // 5. Fuzzy edit-distance correction if no exact word match (scaled by word length)
         val allowedFuzzyDist = when (suggestionLevel) {
             SuggestionCorrectionLevel.LOW -> 1
-            SuggestionCorrectionLevel.MEDIUM -> 2
-            SuggestionCorrectionLevel.HIGH -> 2
+            SuggestionCorrectionLevel.MEDIUM -> if (lower.length <= 4) 1 else 2
+            SuggestionCorrectionLevel.HIGH -> if (lower.length <= 4) 1 else 2
         }
-        if (lower.length >= 3 && englishCoreWords.none { it.equals(lower, ignoreCase = true) }) {
-            val allWords = (cloudEntries.filter { it.language == WordLanguage.EN.name }.map { it.word } + englishCoreWords).distinct()
+        val allWords = (cloudEntries.filter { it.language == WordLanguage.EN.name }.map { it.word } + englishCoreWords).distinct()
+        if (lower.length >= 3 && allWords.none { it.equals(lower, ignoreCase = true) }) {
             val fuzzyMatches = allWords
                 .filter { abs(it.length - lower.length) <= allowedFuzzyDist }
                 .map { it to damerauLevenshtein(lower, it.lowercase()) }
@@ -270,10 +270,11 @@ object BilingualAutoCorrectEngine {
                 .sortedBy { it.second }
                 .take(if (suggestionLevel == SuggestionCorrectionLevel.HIGH) 3 else 1)
 
-            fuzzyMatches.forEachIndexed { idx, (fuzzyWord, _) ->
+            fuzzyMatches.forEachIndexed { idx, (fuzzyWord, dist) ->
                 val formatted = matchCase(fuzzyWord, rawToken)
                 if (seen.add(formatted)) {
-                    val shouldAutoCorrect = effectiveAutoCorrect && idx == 0
+                    val safeForAutoCommit = dist == 1 || (lower.length >= 6 && dist <= 2)
+                    val shouldAutoCorrect = effectiveAutoCorrect && idx == 0 && safeForAutoCommit
                     if (idx == 0) {
                         suggestions.add(0, WordSuggestion(text = formatted, isAutoCorrect = shouldAutoCorrect))
                     } else {
@@ -495,7 +496,7 @@ object BilingualAutoCorrectEngine {
                     dp[i - 1][j - 1] + cost
                 )
                 if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
-                    dp[i][j] = min(dp[i][j], dp[i - 2][j - 2] + cost)
+                    dp[i][j] = min(dp[i][j], dp[i - 2][j - 2] + 1)
                 }
             }
         }

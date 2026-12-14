@@ -420,34 +420,34 @@ class InKeyboardSettingsTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val cache = KeyboardLocalCache.get(context)
 
-        var text = "Hello world"
+        var buffer = "Hello world"
         var cursor = 11
         var composingStart = -1
         var composingEnd = -1
 
         val middleEditTarget = object : KeyboardTextTarget {
-            override fun setComposing(value: String) {
+            override fun setComposing(text: String) {
                 if (composingStart >= 0 && composingEnd >= composingStart) {
-                    text = text.substring(0, composingStart) + value + text.substring(composingEnd)
-                    composingEnd = composingStart + value.length
+                    buffer = buffer.substring(0, composingStart) + text + buffer.substring(composingEnd)
+                    composingEnd = composingStart + text.length
                     cursor = composingEnd
                 } else {
                     composingStart = cursor
-                    text = text.substring(0, cursor) + value + text.substring(cursor)
-                    composingEnd = composingStart + value.length
+                    buffer = buffer.substring(0, cursor) + text + buffer.substring(cursor)
+                    composingEnd = composingStart + text.length
                     cursor = composingEnd
                 }
             }
 
-            override fun commitText(value: String) {
+            override fun commitText(text: String) {
                 if (composingStart >= 0 && composingEnd >= composingStart) {
-                    text = text.substring(0, composingStart) + value + text.substring(composingEnd)
-                    cursor = composingStart + value.length
+                    buffer = buffer.substring(0, composingStart) + text + buffer.substring(composingEnd)
+                    cursor = composingStart + text.length
                     composingStart = -1
                     composingEnd = -1
                 } else {
-                    text = text.substring(0, cursor) + value + text.substring(cursor)
-                    cursor += value.length
+                    buffer = buffer.substring(0, cursor) + text + buffer.substring(cursor)
+                    cursor += text.length
                 }
             }
 
@@ -458,18 +458,18 @@ class InKeyboardSettingsTest {
 
             override fun deleteBeforeCursor(count: Int) {
                 val remove = count.coerceAtMost(cursor)
-                text = text.removeRange(cursor - remove, cursor)
+                buffer = buffer.removeRange(cursor - remove, cursor)
                 cursor -= remove
             }
 
-            override fun getCharBeforeCursor(): Char? = text.getOrNull(cursor - 1)
+            override fun getCharBeforeCursor(): Char? = buffer.getOrNull(cursor - 1)
             override fun getTextBeforeCursor(count: Int): String {
                 val start = (cursor - count).coerceAtLeast(0)
-                return text.substring(start, cursor)
+                return buffer.substring(start, cursor)
             }
             override fun moveCursor(delta: Int) {
                 finishComposing()
-                cursor = (cursor + delta).coerceIn(0, text.length)
+                cursor = (cursor + delta).coerceIn(0, buffer.length)
             }
             override fun performEnterAction() {}
         }
@@ -488,7 +488,7 @@ class InKeyboardSettingsTest {
 
         // 2. Compose at end, then user taps middle of sentence (after "Hello") -> finishComposing + external change
         controller.onKeyChar('s')
-        assertEquals("Hello worlds", text)
+        assertEquals("Hello worlds", buffer)
         middleEditTarget.finishComposing()
         cursor = 5
         controller.onExternalSelectionChanged()
@@ -497,7 +497,7 @@ class InKeyboardSettingsTest {
         controller.onSpace()
         controller.onKeyChar('m')
         controller.onKeyChar('y')
-        assertEquals("Hello my worlds", text)
+        assertEquals("Hello my worlds", buffer)
         assertEquals(8, cursor)
     }
 
@@ -557,15 +557,16 @@ class InKeyboardSettingsTest {
         assertEquals("hi. ", buffer.toString())
 
         // 2. English: Double-space AFTER 1/3 sec (> 333 ms) inserts a normal space instead of "."
+        // (Previous double-space ". " auto-capitalizes the next sentence start: "Ok ")
         buffer.clear()
         controller.onKeyChar('o')
         controller.onKeyChar('k')
         nowMs = 5_000L
-        controller.onSpace() // t = 5000 -> "ok "
-        assertEquals("ok ", buffer.toString())
+        controller.onSpace() // t = 5000 -> "Ok "
+        assertEquals("Ok ", buffer.toString())
         nowMs = 5_400L // 400 ms > 333 ms
         controller.onSpace()
-        assertEquals("ok  ", buffer.toString())
+        assertEquals("Ok  ", buffer.toString())
 
         // 3. Bangla Avro: Double-space at exact 333 ms boundary inserts "। "
         buffer.clear()
@@ -692,6 +693,62 @@ class InKeyboardSettingsTest {
             controller.uiState.value.backgroundConfig.animationType
         )
         assertFalse(controller.uiState.value.backgroundConfig.hasAnimation)
+    }
+
+    @Test
+    fun keyboardController_doubleSpaceAutoCapsAndNonSpaceResetsTimerAndTranslateEmojiBackspace() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = KeyboardLocalCache.get(context)
+        val buffer = StringBuilder()
+        var nowMs = 5_000L
+
+        val target = object : KeyboardTextTarget {
+            override fun setComposing(text: String) {}
+            override fun commitText(text: String) { buffer.append(text) }
+            override fun finishComposing() {}
+            override fun deleteBeforeCursor(count: Int) {
+                val remove = count.coerceAtMost(buffer.length)
+                buffer.delete(buffer.length - remove, buffer.length)
+            }
+            override fun getCharBeforeCursor(): Char? = buffer.lastOrNull()
+            override fun getTextBeforeCursor(count: Int): String = buffer.takeLast(count).toString()
+            override fun moveCursor(delta: Int) {}
+            override fun performEnterAction() {}
+        }
+
+        val controller = KeyboardController(
+            cache = cache,
+            targetProvider = { target },
+            clockMillis = { nowMs }
+        )
+        controller.resetAllSettings()
+        controller.setLanguage(WordLanguage.EN)
+
+        // Double-space within 333 ms inserts ". " AND auto-capitalizes next English letter
+        "hello".forEach { controller.onKeyChar(it) }
+        controller.onSpace()
+        nowMs += 150L
+        controller.onSpace()
+        assertEquals("hello. ", buffer.toString())
+        assertEquals(com.example.ime.ShiftState.ONCE, controller.uiState.value.shiftState)
+
+        // Intervening non-space action (e.g. cursor glide) resets double-space timer so next space does NOT turn into "."
+        buffer.clear()
+        "test".forEach { controller.onKeyChar(it) }
+        controller.onSpace()
+        nowMs += 100L
+        controller.onCursorGlide(1)
+        nowMs += 50L
+        controller.onSpace()
+        assertEquals("Test  ", buffer.toString())
+
+        // Translate bar Backspace deletes full surrogate-pair emoji cleanly without orphan surrogate
+        buffer.clear()
+        controller.toggleTranslatePanel()
+        controller.onEmojiClicked("😊")
+        assertEquals("😊", controller.uiState.value.translateSourceText)
+        controller.onBackspace()
+        assertEquals("", controller.uiState.value.translateSourceText)
     }
 }
 

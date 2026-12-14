@@ -14,6 +14,7 @@ import com.example.data.OneHandedMode
 import com.example.data.SuggestionCorrectionLevel
 import com.example.data.WordLanguage
 import com.example.engine.AvroPhoneticEngine
+import com.example.engine.BackspaceDeletionHelper
 import com.example.engine.BijoyLayoutEngine
 import com.example.engine.BilingualAutoCorrectEngine
 import com.example.engine.EmojiSuggestionEngine
@@ -159,7 +160,13 @@ class KeyboardController(
             if (count <= 0 || translateBuffer.isEmpty()) return
             translateComposingStart = -1
             translateComposingEnd = -1
-            val start = (translateBuffer.length - count).coerceAtLeast(0)
+            val removeCount = if (count == 1) {
+                BackspaceDeletionHelper.computeSingleDeleteLength(translateBuffer.toString())
+                    .coerceAtLeast(1)
+            } else {
+                count
+            }
+            val start = (translateBuffer.length - removeCount).coerceAtLeast(0)
             translateBuffer.delete(start, translateBuffer.length)
             syncTranslateBufferToState(scheduleAutoTranslate = true)
         }
@@ -291,6 +298,7 @@ class KeyboardController(
         if (_uiState.value.activeLanguage == language) return
         commitCurrentComposingIfAny()
         classicTokens.clear()
+        lastSpaceTapMillis = 0L
         cache.setActiveLanguage(language)
         _uiState.update {
             it.copy(
@@ -396,6 +404,7 @@ class KeyboardController(
         val target = activeTarget() ?: return
         commitCurrentComposingIfAny()
         lastAutoCorrectedFrom = null
+        lastSpaceTapMillis = 0L
         target.commitText(item.text)
         previousWord = item.text.trim().split(Regex("\\s+")).lastOrNull()
         _uiState.update { it.copy(undoDeletedText = null, quickPasteChip = null) }
@@ -417,6 +426,7 @@ class KeyboardController(
         val target = activeTarget() ?: return
         commitCurrentComposingIfAny()
         lastAutoCorrectedFrom = null
+        lastSpaceTapMillis = 0L
         target.commitText(chip.pasteText)
         previousWord = chip.pasteText.trim().split(Regex("\\s+")).lastOrNull()
         _uiState.update { it.copy(quickPasteChip = null, undoDeletedText = null) }
@@ -431,6 +441,7 @@ class KeyboardController(
         val target = activeTarget() ?: return
         commitCurrentComposingIfAny()
         lastAutoCorrectedFrom = null
+        lastSpaceTapMillis = 0L
         val tail = phrase.lastOrNull()
         val needsSpace = tail != null && (tail.isLetterOrDigit() || tail in '\u0980'..'\u09FF')
         val toCommit = if (needsSpace) "$phrase " else phrase
@@ -444,6 +455,7 @@ class KeyboardController(
         val target = activeTarget() ?: return
         val state = _uiState.value
         lastAutoCorrectedFrom = null
+        lastSpaceTapMillis = 0L
 
         if (state.composingRaw.isNotEmpty()) {
             val deleted = state.composingDisplay.ifEmpty { state.composingRaw }
@@ -487,6 +499,7 @@ class KeyboardController(
     fun onUndoSwipeDelete() {
         val target = activeTarget() ?: return
         val deleted = _uiState.value.undoDeletedText ?: return
+        lastSpaceTapMillis = 0L
         target.commitText(deleted)
         _uiState.update { it.copy(undoDeletedText = null) }
         refreshSuggestions()
@@ -512,6 +525,7 @@ class KeyboardController(
         val target = activeTarget() ?: return
         commitCurrentComposingIfAny()
         lastAutoCorrectedFrom = null
+        lastSpaceTapMillis = 0L
         target.moveCursor(steps)
     }
 
@@ -574,6 +588,7 @@ class KeyboardController(
 
     fun toggleLanguage() {
         commitCurrentComposingIfAny()
+        lastSpaceTapMillis = 0L
         val nextLang = if (_uiState.value.activeLanguage == WordLanguage.EN) {
             WordLanguage.BN
         } else {
@@ -620,6 +635,7 @@ class KeyboardController(
     fun selectBanglaMode(mode: BanglaMode, stayInPanel: Boolean = false) {
         commitCurrentComposingIfAny()
         classicTokens.clear()
+        lastSpaceTapMillis = 0L
         val updatedSettings = cache.settings.value.copy(banglaMode = mode.name)
         cache.updateSettings(updatedSettings)
         cache.setActiveLanguage(WordLanguage.BN)
@@ -864,6 +880,7 @@ class KeyboardController(
         translateJob?.cancel()
         classicTokens.clear()
         lastAutoCorrectedFrom = null
+        lastSpaceTapMillis = 0L
         if (replaceCaptured && state.translateCapturedCursorLength > 0) {
             editorTarget.deleteBeforeCursor(state.translateCapturedCursorLength)
         }
@@ -1080,6 +1097,7 @@ class KeyboardController(
                     target.commitText(punct)
                     lastSpaceTapMillis = 0L
                     previousWord = null
+                    maybeAutoCapitalizeAfterSentence(target)
                     refreshSuggestions()
                     return
                 }
@@ -1195,6 +1213,7 @@ class KeyboardController(
         val target = activeTarget() ?: return
         val state = _uiState.value
         lastAutoCorrectedFrom = null
+        lastSpaceTapMillis = 0L
         classicTokens.clear()
 
         val styled = TextStyleEngine.applyStyle(suggestion.text, state.activeTextStyleId)
@@ -1210,6 +1229,7 @@ class KeyboardController(
             .trim()
             .ifBlank { state.composingRaw.trim() }
         if (base.isNotEmpty()) {
+            lastSpaceTapMillis = 0L
             onSaveWordToCloud?.invoke(base, state.activeLanguage)
             commitCurrentComposingIfAny()
             activeTarget()?.commitText(" ")
@@ -1219,6 +1239,7 @@ class KeyboardController(
 
     fun onEmojiClicked(emoji: String) {
         val target = activeTarget() ?: return
+        lastSpaceTapMillis = 0L
         commitCurrentComposingIfAny()
         target.commitText(emoji)
         cache.recordRecentEmoji(emoji)
@@ -1230,6 +1251,7 @@ class KeyboardController(
         val state = _uiState.value
         val trimmed = recognizedText.trim()
         if (trimmed.isEmpty()) return
+        lastSpaceTapMillis = 0L
         if (state.isTranslateBarOpen || state.panelMode == KeyboardPanelMode.TRANSLATE) {
             useTextForTranslate(trimmed)
             return

@@ -7,8 +7,6 @@ package com.example.engine
  */
 object AvroPhoneticEngine {
 
-    private data class Rule(val pattern: String, val replacement: String, val isVowel: Boolean = false, val kar: String = "")
-
     private val independentVowels = linkedMapOf(
         "rri" to ("ঋ" to "ৃ"),
         "ou" to ("ঔ" to "ৌ"),
@@ -184,7 +182,7 @@ object AvroPhoneticEngine {
             } else if (matchedConsKey != null) {
                 val glyph = consonants.getValue(matchedConsKey)
                 val isAnusvaraOrVisarga = glyph == "ং" || glyph == "ঃ" || glyph == "ঁ" || glyph == "ৎ"
-                if (prevKind == TokenKind.CONSONANT && !isAnusvaraOrVisarga && prevConsonantPattern != "ং") {
+                if (prevKind == TokenKind.CONSONANT && !isAnusvaraOrVisarga && prevConsonantPattern != "ng") {
                     // Handle 'y' after consonant as jo-phola (্য) when preceded by consonant and followed by vowel or end
                     if (matchedConsKey == "y" || matchedConsKey == "Z") {
                         sb.append("্য")

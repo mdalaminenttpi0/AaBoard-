@@ -221,7 +221,13 @@ fun parseHexColor(hex: String, fallback: Color): Color {
     return try {
         val cleaned = hex.trim()
         if (!cleaned.startsWith("#")) return fallback
-        Color(android.graphics.Color.parseColor(cleaned))
+        val raw = cleaned.substring(1)
+        val argb = when (raw.length) {
+            6 -> 0xFF000000L or raw.toLong(16)
+            8 -> raw.toLong(16)
+            else -> return fallback
+        }
+        Color(argb)
     } catch (_: Exception) {
         fallback
     }
@@ -375,6 +381,12 @@ object PresetKeyboardThemes {
         )
     )
 
+    private fun isLightSurface(hex: String): Boolean {
+        val c = parseHexColor(hex, Color(0xFF0F172A))
+        val perceivedLuminance = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
+        return perceivedLuminance > 0.55f
+    }
+
     fun resolvePalette(settings: KeyboardSettings, customThemes: List<CustomTheme> = emptyList()): KeyboardThemePalette {
         presets.firstOrNull { it.id == settings.themeId }?.let { preset ->
             return preset.copy(cornerRadiusDp = settings.keyCornerRadiusDp.toInt().coerceIn(2, 22))
@@ -390,7 +402,7 @@ object PresetKeyboardThemes {
                 primaryHex = custom.primaryHex,
                 accentHex = custom.accentHex,
                 cornerRadiusDp = custom.safeKeyStyle().cornerDp,
-                isLight = false
+                isLight = isLightSurface(custom.surfaceHex)
             )
         }
         return KeyboardThemePalette(
@@ -403,7 +415,7 @@ object PresetKeyboardThemes {
             primaryHex = settings.customPrimaryHex,
             accentHex = settings.customPrimaryHex,
             cornerRadiusDp = settings.keyCornerRadiusDp.toInt().coerceIn(2, 22),
-            isLight = false
+            isLight = isLightSurface(settings.customSurfaceHex)
         )
     }
 }

@@ -429,6 +429,64 @@ class BilingualEngineTest {
             )
         )
     }
+
+    @Test
+    fun equationsAndUnicodeSafety_verifiedAcrossEngines() {
+        // 1. Optimal String Alignment Damerau-Levenshtein exact transposition cost (+1)
+        assertEquals(1, BilingualAutoCorrectEngine.damerauLevenshtein("ab", "ba"))
+        assertEquals(1, BilingualAutoCorrectEngine.damerauLevenshtein("teh", "the"))
+        assertEquals(1, BilingualAutoCorrectEngine.damerauLevenshtein("recieve", "receive"))
+        assertEquals(3, BilingualAutoCorrectEngine.damerauLevenshtein("ca", "abc"))
+        assertEquals(0, BilingualAutoCorrectEngine.damerauLevenshtein("bangla", "bangla"))
+
+        // 2. SmartClipboardHelper supports both ASCII and Bangla numeral OTPs
+        assertEquals("৪৮২৯১০", SmartClipboardHelper.extractOtpCode("আপনার ওটিপি ৪৮২৯১০"))
+        assertEquals("১২৩৪৫৬", SmartClipboardHelper.extractOtpCode("১২৩৪৫৬"))
+        assertEquals("৯৮৭৬", SmartClipboardHelper.extractOtpCode("৯৮৭৬ আপনার কোড"))
+
+        // 3. TextStyleEngine preserves UTF-16 surrogate pairs and Bangla conjunct clusters (ক্ষ)
+        val spacedConjunct = TextStyleEngine.applyStyle("শিক্ষা", "bn_25_spaced_art")
+        assertEquals("শি ক্ষা", spacedConjunct)
+        val upsideDownWithEmoji = TextStyleEngine.applyStyle("hi😊", "en_22_upside_down")
+        assertTrue(upsideDownWithEmoji.startsWith("😊"))
+        assertFalse(upsideDownWithEmoji.any { ch ->
+            Character.isHighSurrogate(ch) && upsideDownWithEmoji.indexOf(ch) == upsideDownWithEmoji.lastIndex
+        })
+        val dotChainBangla = TextStyleEngine.applyStyle("বাংলা", "ot_21_dot_chain")
+        assertEquals("বাং•লা", dotChainBangla)
+
+        // 4. Custom theme perceived luminance accurately sets isLight
+        val lightCustom = com.example.data.CustomTheme(
+            id = "custom_light",
+            name = "Snow White",
+            surfaceHex = "#F8FAFC",
+            keyBgHex = "#FFFFFF",
+            keyTextHex = "#0F172A",
+            primaryHex = "#2563EB",
+            accentHex = "#0EA5E9"
+        )
+        val darkCustom = com.example.data.CustomTheme(
+            id = "custom_dark",
+            name = "Obsidian",
+            surfaceHex = "#0B1120",
+            keyBgHex = "#1E293B",
+            keyTextHex = "#F8FAFC",
+            primaryHex = "#3B82F6",
+            accentHex = "#22D3EE"
+        )
+        assertTrue(
+            PresetKeyboardThemes.resolvePalette(
+                com.example.data.KeyboardSettings(themeId = "custom_light"),
+                listOf(lightCustom)
+            ).isLight
+        )
+        assertFalse(
+            PresetKeyboardThemes.resolvePalette(
+                com.example.data.KeyboardSettings(themeId = "custom_dark"),
+                listOf(darkCustom)
+            ).isLight
+        )
+    }
 }
 
 

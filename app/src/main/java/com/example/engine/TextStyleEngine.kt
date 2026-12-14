@@ -92,12 +92,56 @@ object TextStyleEngine {
     private fun rangeStrings(startCodePoint: Int, count: Int): List<String> =
         (0 until count).map { String(Character.toChars(startCodePoint + it)) }
 
+    private fun splitCodePoints(input: String): List<String> {
+        val out = ArrayList<String>(input.length)
+        var i = 0
+        while (i < input.length) {
+            val cp = input.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            out.add(input.substring(i, (i + charCount).coerceAtMost(input.length)))
+            i += charCount
+        }
+        return out
+    }
+
+    private fun splitGraphemeClusters(input: String): List<String> {
+        val clusters = mutableListOf<String>()
+        val current = StringBuilder()
+        var i = 0
+        while (i < input.length) {
+            val cp = input.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val piece = input.substring(i, (i + charCount).coerceAtMost(input.length))
+            val isSingleBmp = charCount == 1
+            val ch = input[i]
+            val isDependent = isSingleBmp && (
+                ch in '\u09BE'..'\u09CD' ||
+                    ch == '\u0981' || ch == '\u0982' || ch == '\u0983' ||
+                    ch == '\u09D7' ||
+                    ch in '\u0300'..'\u036F' ||
+                    ch == '\uFE0F' || ch == '\u200D'
+                )
+            val prevEndsWithViramaOrZwj = current.isNotEmpty() &&
+                (current.last() == '\u09CD' || current.last() == '\u200D')
+            if (current.isEmpty() || isDependent || prevEndsWithViramaOrZwj) {
+                current.append(piece)
+            } else {
+                clusters.add(current.toString())
+                current.clear()
+                current.append(piece)
+            }
+            i += charCount
+        }
+        if (current.isNotEmpty()) clusters.add(current.toString())
+        return clusters
+    }
+
     private fun combining(input: String, mark: Char, skipSpaces: Boolean = true): String {
         val sb = StringBuilder(input.length * 2)
-        for (ch in input) {
-            sb.append(ch)
-            val isBanglaSign = ch in '\u09BE'..'\u09CD' || ch == '\u09D7'
-            if (!(skipSpaces && ch.isWhitespace()) && !isBanglaSign) {
+        for (cluster in splitGraphemeClusters(input)) {
+            sb.append(cluster)
+            val isWhitespace = cluster.all { it.isWhitespace() }
+            if (!(skipSpaces && isWhitespace)) {
                 sb.append(mark)
             }
         }
@@ -216,29 +260,18 @@ object TextStyleEngine {
     )
 
     private fun upsideDown(input: String): String =
-        input.reversed().map { upsideDownMap[it] ?: it.toString() }.joinToString("")
+        splitCodePoints(input).asReversed().joinToString("") { token ->
+            if (token.length == 1) upsideDownMap[token[0]] ?: token else token
+        }
 
     private fun aestheticSpaced(input: String): String {
         val full = mapCodePoints(input, fullwidthUpper, fullwidthLower, fullwidthDigits)
-        return full.toCharArray().joinToString(" ")
+        return splitGraphemeClusters(full).joinToString(" ")
     }
 
     private fun banglaSpaced(input: String): String {
-        // Group Bangla base char + following vowel kars/virama clusters cleanly
-        val clusters = mutableListOf<String>()
-        val current = StringBuilder()
-        for (ch in input) {
-            val isDependent = ch in '\u09BE'..'\u09CD' || ch == '\u0981' || ch == '\u0982' || ch == '\u0983' || ch == '\u09D7'
-            if (current.isEmpty() || isDependent) {
-                current.append(ch)
-            } else {
-                clusters.add(current.toString())
-                current.clear()
-                current.append(ch)
-            }
-        }
-        if (current.isNotEmpty()) clusters.add(current.toString())
-        return clusters.joinToString(" ")
+        // Group Bangla base char + following vowel kars/virama conjunct clusters cleanly
+        return splitGraphemeClusters(input).joinToString(" ")
     }
 
     // -------------------------------------------------------------------------
@@ -543,10 +576,10 @@ object TextStyleEngine {
             "☑️ $it ✓"
         },
         TextStyleItem("ot_21_dot_chain", "Dot Chain", StyleCategory.OTHER, VisualFontChoice.JETBRAINS_MONO) {
-            it.toCharArray().joinToString("•")
+            splitGraphemeClusters(it).joinToString("•")
         },
         TextStyleItem("ot_22_tilde_chain", "Tilde Chain", StyleCategory.OTHER, VisualFontChoice.CAVEAT_HAND) {
-            it.toCharArray().joinToString("~")
+            splitGraphemeClusters(it).joinToString("~")
         },
         TextStyleItem("ot_23_x_below", "Crossed Below", StyleCategory.OTHER, VisualFontChoice.DEFAULT_BODY) {
             combining(it, '\u0353')

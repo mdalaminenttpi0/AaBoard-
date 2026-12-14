@@ -12,13 +12,13 @@ data class QuickPasteSuggestion(
  */
 object SmartClipboardHelper {
 
-    private val PURE_OTP_REGEX = Regex("^\\d{4,8}$")
+    private val PURE_OTP_REGEX = Regex("^[0-9০-৯]{4,8}$")
     private val CONTEXTUAL_OTP_REGEX = Regex(
-        pattern = "(?:otp|code|pin|verification|verify|passcode|password|কোড|ওটিপি|পিন|ভেরিফিকেশন)[^\\d]{0,20}(\\d{4,8})",
+        pattern = "(?:otp|code|pin|verification|verify|passcode|password|কোড|ওটিপি|পিন|ভেরিফিকেশন)[^0-9০-৯]{0,20}([0-9০-৯]{4,8})",
         option = RegexOption.IGNORE_CASE
     )
     private val TRAILING_OTP_REGEX = Regex(
-        pattern = "(\\d{4,8})[^\\d]{0,16}(?:is your|otp|code|pin|কোড|ওটিপি)",
+        pattern = "([0-9০-৯]{4,8})[^0-9০-৯]{0,16}(?:is your|otp|code|pin|কোড|ওটিপি)",
         option = RegexOption.IGNORE_CASE
     )
 

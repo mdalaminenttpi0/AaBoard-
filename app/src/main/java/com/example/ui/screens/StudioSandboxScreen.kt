@@ -231,8 +231,20 @@ fun StudioSandboxScreen(
             }
 
             override fun moveCursor(delta: Int) {
-                val safeIdx = cursorIndex.coerceIn(0, committedText.length)
-                cursorIndex = (safeIdx + delta).coerceIn(0, committedText.length)
+                finishComposing()
+                var idx = cursorIndex.coerceIn(0, committedText.length)
+                val step = if (delta >= 0) 1 else -1
+                repeat(kotlin.math.abs(delta)) {
+                    val candidate = (idx + step).coerceIn(0, committedText.length)
+                    idx = if (step > 0 && candidate < committedText.length && Character.isLowSurrogate(committedText[candidate])) {
+                        (candidate + 1).coerceAtMost(committedText.length)
+                    } else if (step < 0 && candidate > 0 && Character.isLowSurrogate(committedText[candidate])) {
+                        (candidate - 1).coerceAtLeast(0)
+                    } else {
+                        candidate
+                    }
+                }
+                cursorIndex = idx
             }
 
             override fun performEnterAction() {
