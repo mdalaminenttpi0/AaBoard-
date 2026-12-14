@@ -205,7 +205,7 @@ fun BornoKeyboardView(
             KeyboardBackgroundStorage.loadImageBitmap(bgConfig.imagePath)
         }
     }
-    val effectivePalette = if (bgBitmap != null) {
+    val effectivePalette = if (bgBitmap != null || bgConfig.hasAnimation) {
         palette.copy(keyBgAlpha = bgConfig.keyBgAlpha.coerceIn(0.30f, 1f))
     } else {
         palette
@@ -249,6 +249,15 @@ fun BornoKeyboardView(
                 modifier = Modifier
                     .matchParentSize()
                     .background(palette.surfaceColor.copy(alpha = bgConfig.overlayAlpha.coerceIn(0f, 0.85f)))
+            )
+        }
+
+        if (bgConfig.hasAnimation) {
+            KeyboardBackgroundAnimationLayer(
+                animationType = bgConfig.animationType,
+                intensity = bgConfig.animationIntensity,
+                palette = palette,
+                modifier = Modifier.matchParentSize()
             )
         }
 
@@ -489,6 +498,10 @@ fun BornoKeyboardView(
                             onSelectBanglaMode = { mode ->
                                 performHaptic()
                                 controller.selectBanglaMode(mode, stayInPanel = true)
+                            },
+                            onToggleEnabledLanguage = { option ->
+                                performHaptic()
+                                controller.toggleEnabledLanguage(option)
                             },
                             onUpdateSettings = { transform ->
                                 performHaptic()
@@ -2148,7 +2161,7 @@ private fun AlphaKeyboardPanel(
                 corner = keyCorner,
                 keyHeight = keyHeight,
                 tactile3dEnabled = is3d,
-                modifier = Modifier.weight(1.25f),
+                modifier = Modifier.weight(1.15f),
                 onClick = onSymbolsTap
             )
             // Comma key placed in the former Emoji slot (left of Language/Spacebar)
@@ -2161,7 +2174,7 @@ private fun AlphaKeyboardPanel(
                 rootCoordinates = rootCoordinates,
                 onPreviewChanged = onPreviewChanged,
                 modifier = Modifier
-                    .weight(0.9f)
+                    .weight(0.78f)
                     .testTag("ime_comma_key"),
                 onLongClick = if (!hideCfg.hideLongPressKeys) {
                     { onShowHiddenOptions(",", listOf(";", ":", "?", "!", "—", "৳")) }
@@ -2171,14 +2184,14 @@ private fun AlphaKeyboardPanel(
             if (!hideCfg.hideLanguageKey) {
                 SpecialIconKey(
                     icon = Icons.Default.Language,
-                    contentDescription = "Cycle language and Bangla layout",
+                    contentDescription = "Cycle user-selected languages",
                     palette = palette,
                     corner = keyCorner,
                     keyHeight = keyHeight,
                     isActive = uiState.activeLanguage == WordLanguage.BN,
                     tactile3dEnabled = is3d,
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(0.85f)
                         .testTag("ime_language_key"),
                     onClick = onLanguageTap
                 )
@@ -2187,7 +2200,7 @@ private fun AlphaKeyboardPanel(
                 label = when {
                     uiState.activeLanguage == WordLanguage.EN -> "English"
                     uiState.banglaMode == BanglaMode.AVRO -> "বাংলা • Avro"
-                    uiState.banglaMode == BanglaMode.AVRO_EN_BN -> "অভ্র ইং-বাং"
+                    uiState.banglaMode == BanglaMode.AVRO_EN_BN -> "বাংলিশ"
                     uiState.banglaMode == BanglaMode.BIJOY -> "বাংলা • বিজয়"
                     else -> "বিজয় Classic"
                 },
@@ -2198,12 +2211,12 @@ private fun AlphaKeyboardPanel(
                 glideEnabled = ergoCfg.spacebarCursorGlideEnabled,
                 tactile3dEnabled = is3d,
                 modifier = Modifier
-                    .weight(3.5f)
+                    .weight(2.95f)
                     .testTag("ime_space_key"),
                 onSpaceTap = onSpaceTap,
                 onCursorGlide = onCursorGlide
             )
-            // Emoji key swapped onto the right side beside period
+            // Emoji key beside Dari (।) and Period (.)
             if (!hideCfg.hideEmojiKey) {
                 SpecialIconKey(
                     icon = Icons.Default.EmojiEmotions,
@@ -2214,14 +2227,14 @@ private fun AlphaKeyboardPanel(
                     isActive = false,
                     tactile3dEnabled = is3d,
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(0.85f)
                         .testTag("ime_emoji_key"),
                     onClick = onEmojiPanelTap
                 )
             }
             if (!hideCfg.hidePeriodKey) {
                 KeyButton(
-                    label = if (uiState.activeLanguage == WordLanguage.BN) "।" else ".",
+                    label = "।",
                     palette = palette,
                     corner = keyCorner,
                     keyHeight = keyHeight,
@@ -2230,11 +2243,27 @@ private fun AlphaKeyboardPanel(
                     rootCoordinates = rootCoordinates,
                     onPreviewChanged = onPreviewChanged,
                     modifier = Modifier
-                        .weight(0.85f)
-                        .testTag("ime_period_key"),
+                        .weight(0.75f)
+                        .testTag("ime_dari_key"),
                     onClick = {
-                        if (isBijoyAny) onBijoyTap("।") else onCharTap('.')
+                        if (isBijoyAny) onBijoyTap("।") else onSymbolTap("।")
                     }
+                )
+                KeyButton(
+                    label = ".",
+                    palette = palette,
+                    corner = keyCorner,
+                    keyHeight = keyHeight,
+                    tactile3dEnabled = is3d,
+                    rootCoordinates = rootCoordinates,
+                    onPreviewChanged = onPreviewChanged,
+                    modifier = Modifier
+                        .weight(0.75f)
+                        .testTag("ime_period_key"),
+                    onLongClick = if (!hideCfg.hideLongPressKeys) {
+                        { onShowHiddenOptions(".", listOf("?", "!", "…", ":", ";", "-")) }
+                    } else null,
+                    onClick = { onSymbolTap(".") }
                 )
             }
             if (hideCfg.hideSuggestionBar) {

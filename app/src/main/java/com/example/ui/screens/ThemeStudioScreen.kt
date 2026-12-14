@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -61,12 +62,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CustomTheme
 import com.example.data.KeyStyle
+import com.example.data.KeyboardBackgroundAnimation
 import com.example.data.KeyboardBackgroundConfig
 import com.example.data.KeyboardBackgroundStorage
 import com.example.data.KeyboardSettings
 import com.example.data.KeyboardThemePalette
 import com.example.data.PresetKeyboardThemes
 import com.example.data.parseHexColor
+import com.example.ime.KeyboardBackgroundAnimationLayer
 import com.example.ui.BornoStudioViewModel
 import com.example.ui.theme.BanglaBodyFontFamily
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +141,106 @@ fun ThemeStudioScreen(
             )
 
             MiniKeyboardPreview(palette = activePalette, backgroundConfig = backgroundConfig)
+
+            // Live Keyboard Background Animation Picker Card
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "ব্যাকগ্রাউন্ড এনিমেশন (Background Animations)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontFamily = BanglaBodyFontFamily
+                            )
+                            Text(
+                                text = if (backgroundConfig.hasAnimation) {
+                                    "সক্রিয়: ${backgroundConfig.animationType.emoji} ${backgroundConfig.animationType.bnLabel} (${backgroundConfig.animationType.enLabel})"
+                                } else {
+                                    "পছন্দমতো প্রজাপতি, বৃষ্টি, হার্ট, মেঘ বা তারা চালু করুন"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFamily = BanglaBodyFontFamily
+                            )
+                        }
+                    }
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(KeyboardBackgroundAnimation.entries, key = { it.name }) { anim ->
+                            val selected = backgroundConfig.animationType == anim
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    viewModel.updateBackgroundConfig { it.copy(animationType = anim) }
+                                },
+                                leadingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                label = {
+                                    Text(
+                                        text = "${anim.emoji} ${anim.bnLabel}",
+                                        fontFamily = BanglaBodyFontFamily
+                                    )
+                                },
+                                modifier = Modifier.testTag("studio_bg_anim_${anim.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (backgroundConfig.hasAnimation) {
+                        Text(
+                            text = "এনিমেশন উজ্জ্বলতা (Brightness): ${(backgroundConfig.animationIntensity * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontFamily = BanglaBodyFontFamily
+                        )
+                        Slider(
+                            value = backgroundConfig.animationIntensity,
+                            onValueChange = { level ->
+                                viewModel.updateBackgroundConfig { it.copy(animationIntensity = level) }
+                            },
+                            valueRange = 0.25f..1f
+                        )
+                        if (!backgroundConfig.hasCustomImage) {
+                            Text(
+                                text = "কী স্বচ্ছতা (Key Opacity): ${(backgroundConfig.keyBgAlpha * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = BanglaBodyFontFamily
+                            )
+                            Slider(
+                                value = backgroundConfig.keyBgAlpha,
+                                onValueChange = { alpha ->
+                                    viewModel.updateBackgroundConfig { it.copy(keyBgAlpha = alpha) }
+                                },
+                                valueRange = 0.30f..0.95f
+                            )
+                        }
+                    }
+                }
+            }
 
             Card(
                 colors = CardDefaults.cardColors(
@@ -549,7 +652,7 @@ private fun MiniKeyboardPreview(
             KeyboardBackgroundStorage.loadImageBitmap(backgroundConfig.imagePath)
         }
     }
-    val effectivePalette = if (bgBitmap != null) {
+    val effectivePalette = if (bgBitmap != null || backgroundConfig.hasAnimation) {
         palette.copy(keyBgAlpha = backgroundConfig.keyBgAlpha.coerceIn(0.30f, 1f))
     } else {
         palette
@@ -574,6 +677,15 @@ private fun MiniKeyboardPreview(
                 modifier = Modifier
                     .matchParentSize()
                     .background(effectivePalette.surfaceColor.copy(alpha = backgroundConfig.overlayAlpha.coerceIn(0f, 0.85f)))
+            )
+        }
+
+        if (backgroundConfig.hasAnimation) {
+            KeyboardBackgroundAnimationLayer(
+                animationType = backgroundConfig.animationType,
+                intensity = backgroundConfig.animationIntensity,
+                palette = palette,
+                modifier = Modifier.matchParentSize()
             )
         }
 

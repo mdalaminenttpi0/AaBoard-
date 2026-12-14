@@ -89,7 +89,8 @@ class KeyboardLocalCache private constructor(context: Context) {
     fun updateBackgroundConfig(config: KeyboardBackgroundConfig) {
         val sanitized = config.copy(
             overlayAlpha = config.overlayAlpha.coerceIn(0f, 0.88f),
-            keyBgAlpha = config.keyBgAlpha.coerceIn(0.25f, 1f)
+            keyBgAlpha = config.keyBgAlpha.coerceIn(0.25f, 1f),
+            animationIntensity = config.animationIntensity.coerceIn(0.25f, 1f)
         )
         _backgroundConfig.value = sanitized
         prefs.edit().apply {
@@ -100,6 +101,8 @@ class KeyboardLocalCache private constructor(context: Context) {
             }
             putFloat(KEY_BG_OVERLAY_ALPHA, sanitized.overlayAlpha)
             putFloat(KEY_BG_KEY_ALPHA, sanitized.keyBgAlpha)
+            putString(KEY_BG_ANIMATION_TYPE, sanitized.animationType.name)
+            putFloat(KEY_BG_ANIMATION_INTENSITY, sanitized.animationIntensity)
         }.apply()
     }
 
@@ -109,18 +112,23 @@ class KeyboardLocalCache private constructor(context: Context) {
     }
 
     fun updateErgonomicsConfig(config: KeyboardErgonomicsConfig) {
-        _ergonomicsConfig.value = config
+        val sanitizedLanguages = KeyboardLanguageOption.entries
+            .filter { it in config.enabledLanguages }
+            .ifEmpty { KeyboardLanguageOption.entries }
+        val sanitized = config.copy(enabledLanguages = sanitizedLanguages)
+        _ergonomicsConfig.value = sanitized
         prefs.edit()
-            .putString(KEY_ERGO_HEIGHT, config.heightPreset.name)
-            .putString(KEY_ERGO_ONE_HANDED, config.oneHandedMode.name)
-            .putBoolean(KEY_ERGO_KEY_PREVIEW, config.keyPreviewPopupEnabled)
-            .putBoolean(KEY_ERGO_SPACE_GLIDE, config.spacebarCursorGlideEnabled)
-            .putBoolean(KEY_ERGO_DOUBLE_SPACE, config.doubleSpacePunctuationEnabled)
-            .putBoolean(KEY_ERGO_AUTO_SPACE_PUNCT, config.autoSpaceAfterPunctuationEnabled)
-            .putBoolean(KEY_ERGO_3D_KEYS, config.tactile3dKeysEnabled)
-            .putString(KEY_ERGO_SUGGESTION_LEVEL, config.suggestionLevel.name)
-            .putBoolean(KEY_ERGO_KEY_SOUND, config.keyClickSoundEnabled)
-            .putString(KEY_ERGO_KEY_FONT_SIZE, config.keyFontSizePreset.name)
+            .putString(KEY_ERGO_HEIGHT, sanitized.heightPreset.name)
+            .putString(KEY_ERGO_ONE_HANDED, sanitized.oneHandedMode.name)
+            .putBoolean(KEY_ERGO_KEY_PREVIEW, sanitized.keyPreviewPopupEnabled)
+            .putBoolean(KEY_ERGO_SPACE_GLIDE, sanitized.spacebarCursorGlideEnabled)
+            .putBoolean(KEY_ERGO_DOUBLE_SPACE, sanitized.doubleSpacePunctuationEnabled)
+            .putBoolean(KEY_ERGO_AUTO_SPACE_PUNCT, sanitized.autoSpaceAfterPunctuationEnabled)
+            .putBoolean(KEY_ERGO_3D_KEYS, sanitized.tactile3dKeysEnabled)
+            .putString(KEY_ERGO_SUGGESTION_LEVEL, sanitized.suggestionLevel.name)
+            .putBoolean(KEY_ERGO_KEY_SOUND, sanitized.keyClickSoundEnabled)
+            .putString(KEY_ERGO_KEY_FONT_SIZE, sanitized.keyFontSizePreset.name)
+            .putString(KEY_ERGO_ENABLED_LANGUAGES, sanitizedLanguages.joinToString(",") { it.name })
             .apply()
     }
 
@@ -430,10 +438,15 @@ class KeyboardLocalCache private constructor(context: Context) {
     private fun loadBackgroundConfigFromPrefs(): KeyboardBackgroundConfig {
         val rawPath = prefs.getString(KEY_BG_IMAGE_PATH, null)
         val validPath = rawPath?.takeIf { java.io.File(it).exists() }
+        val animRaw = prefs.getString(KEY_BG_ANIMATION_TYPE, KeyboardBackgroundAnimation.NONE.name)
+        val parsedAnim = enumValues<KeyboardBackgroundAnimation>().firstOrNull { it.name == animRaw }
+            ?: KeyboardBackgroundAnimation.NONE
         return KeyboardBackgroundConfig(
             imagePath = validPath,
             overlayAlpha = prefs.getFloat(KEY_BG_OVERLAY_ALPHA, 0.45f).coerceIn(0f, 0.88f),
-            keyBgAlpha = prefs.getFloat(KEY_BG_KEY_ALPHA, 0.78f).coerceIn(0.25f, 1f)
+            keyBgAlpha = prefs.getFloat(KEY_BG_KEY_ALPHA, 0.78f).coerceIn(0.25f, 1f),
+            animationType = parsedAnim,
+            animationIntensity = prefs.getFloat(KEY_BG_ANIMATION_INTENSITY, 0.78f).coerceIn(0.25f, 1f)
         )
     }
 
@@ -442,6 +455,16 @@ class KeyboardLocalCache private constructor(context: Context) {
         val handRaw = prefs.getString(KEY_ERGO_ONE_HANDED, OneHandedMode.OFF.name)
         val levelRaw = prefs.getString(KEY_ERGO_SUGGESTION_LEVEL, SuggestionCorrectionLevel.MEDIUM.name)
         val fontSizeRaw = prefs.getString(KEY_ERGO_KEY_FONT_SIZE, KeyFontSizePreset.NORMAL.name)
+        val enabledLanguagesRaw = prefs.getString(KEY_ERGO_ENABLED_LANGUAGES, null)
+        val parsedLanguages = enabledLanguagesRaw
+            ?.split(",")
+            ?.mapNotNull { token ->
+                val clean = token.trim()
+                enumValues<KeyboardLanguageOption>().firstOrNull { it.name == clean }
+            }
+            ?.let { chosen -> KeyboardLanguageOption.entries.filter { it in chosen } }
+            ?.ifEmpty { KeyboardLanguageOption.entries }
+            ?: KeyboardLanguageOption.entries
         return KeyboardErgonomicsConfig(
             heightPreset = enumValues<KeyboardHeightPreset>().firstOrNull { it.name == heightRaw }
                 ?: KeyboardHeightPreset.STANDARD,
@@ -456,7 +479,8 @@ class KeyboardLocalCache private constructor(context: Context) {
                 ?: SuggestionCorrectionLevel.MEDIUM,
             keyClickSoundEnabled = prefs.getBoolean(KEY_ERGO_KEY_SOUND, false),
             keyFontSizePreset = enumValues<KeyFontSizePreset>().firstOrNull { it.name == fontSizeRaw }
-                ?: KeyFontSizePreset.NORMAL
+                ?: KeyFontSizePreset.NORMAL,
+            enabledLanguages = parsedLanguages
         )
     }
 
@@ -606,6 +630,8 @@ class KeyboardLocalCache private constructor(context: Context) {
         private const val KEY_BG_IMAGE_PATH = "bg_image_path"
         private const val KEY_BG_OVERLAY_ALPHA = "bg_overlay_alpha"
         private const val KEY_BG_KEY_ALPHA = "bg_key_alpha"
+        private const val KEY_BG_ANIMATION_TYPE = "bg_animation_type"
+        private const val KEY_BG_ANIMATION_INTENSITY = "bg_animation_intensity"
         private const val KEY_ERGO_HEIGHT = "ergo_height"
         private const val KEY_ERGO_ONE_HANDED = "ergo_one_handed"
         private const val KEY_ERGO_KEY_PREVIEW = "ergo_key_preview"
@@ -616,6 +642,7 @@ class KeyboardLocalCache private constructor(context: Context) {
         private const val KEY_ERGO_SUGGESTION_LEVEL = "ergo_suggestion_level"
         private const val KEY_ERGO_KEY_SOUND = "ergo_key_sound"
         private const val KEY_ERGO_KEY_FONT_SIZE = "ergo_key_font_size"
+        private const val KEY_ERGO_ENABLED_LANGUAGES = "ergo_enabled_languages"
         private const val KEY_CLIPBOARD_JSON = "clipboard_json"
         private const val KEY_CLIPBOARD_SEEDED = "clipboard_seeded_v1"
         private const val KEY_RECENT_EMOJIS_JSON = "recent_emojis_json"

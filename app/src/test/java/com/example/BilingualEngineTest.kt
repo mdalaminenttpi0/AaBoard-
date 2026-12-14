@@ -400,7 +400,37 @@ class BilingualEngineTest {
         assertEquals(6, EmojiSuggestionEngine.moodFilters.size)
         assertTrue(EmojiSuggestionEngine.moodFilters.any { it.id == "bangla" && it.emojis.contains("🇧🇩") })
     }
+
+    @Test
+    fun voiceTypingManager_filtersCjkAndPrefersRequestedScript() {
+        assertTrue(com.example.ime.VoiceTypingManager.containsCjkCharacters("你好世界"))
+        assertFalse(com.example.ime.VoiceTypingManager.containsCjkCharacters("আমি বাংলায় কথা বলছি"))
+        assertFalse(com.example.ime.VoiceTypingManager.containsCjkCharacters("Hello world"))
+
+        // Rejects pure Chinese output when Bangla or English is requested
+        assertEquals(
+            null,
+            com.example.ime.VoiceTypingManager.pickBestMatchingTranscript(listOf("你好", "中文测试"), WordLanguage.BN)
+        )
+        // Picks Bangla candidate over Chinese or Latin fallback
+        assertEquals(
+            "আমি ভালো আছি",
+            com.example.ime.VoiceTypingManager.pickBestMatchingTranscript(
+                listOf("你好", "ami bhalo achi", "আমি ভালো আছি"),
+                WordLanguage.BN
+            )
+        )
+        // Picks English candidate over Chinese
+        assertEquals(
+            "Good morning",
+            com.example.ime.VoiceTypingManager.pickBestMatchingTranscript(
+                listOf("早上好", "Good morning"),
+                WordLanguage.EN
+            )
+        )
+    }
 }
+
 
 
 

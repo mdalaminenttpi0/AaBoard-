@@ -414,7 +414,287 @@ class InKeyboardSettingsTest {
         assertEquals(com.example.data.KeyFontSizePreset.LARGE, controller.uiState.value.ergonomicsConfig.keyFontSizePreset)
         assertEquals(com.example.data.KeyFontSizePreset.LARGE, cache.ergonomicsConfig.value.keyFontSizePreset)
     }
+
+    @Test
+    fun keyboardController_resetSessionReturnsToMainKeyboardAndAllowsMiddleSentenceEditing() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = KeyboardLocalCache.get(context)
+
+        var text = "Hello world"
+        var cursor = 11
+        var composingStart = -1
+        var composingEnd = -1
+
+        val middleEditTarget = object : KeyboardTextTarget {
+            override fun setComposing(value: String) {
+                if (composingStart >= 0 && composingEnd >= composingStart) {
+                    text = text.substring(0, composingStart) + value + text.substring(composingEnd)
+                    composingEnd = composingStart + value.length
+                    cursor = composingEnd
+                } else {
+                    composingStart = cursor
+                    text = text.substring(0, cursor) + value + text.substring(cursor)
+                    composingEnd = composingStart + value.length
+                    cursor = composingEnd
+                }
+            }
+
+            override fun commitText(value: String) {
+                if (composingStart >= 0 && composingEnd >= composingStart) {
+                    text = text.substring(0, composingStart) + value + text.substring(composingEnd)
+                    cursor = composingStart + value.length
+                    composingStart = -1
+                    composingEnd = -1
+                } else {
+                    text = text.substring(0, cursor) + value + text.substring(cursor)
+                    cursor += value.length
+                }
+            }
+
+            override fun finishComposing() {
+                composingStart = -1
+                composingEnd = -1
+            }
+
+            override fun deleteBeforeCursor(count: Int) {
+                val remove = count.coerceAtMost(cursor)
+                text = text.removeRange(cursor - remove, cursor)
+                cursor -= remove
+            }
+
+            override fun getCharBeforeCursor(): Char? = text.getOrNull(cursor - 1)
+            override fun getTextBeforeCursor(count: Int): String {
+                val start = (cursor - count).coerceAtLeast(0)
+                return text.substring(start, cursor)
+            }
+            override fun moveCursor(delta: Int) {
+                finishComposing()
+                cursor = (cursor + delta).coerceIn(0, text.length)
+            }
+            override fun performEnterAction() {}
+        }
+
+        val controller = KeyboardController(
+            cache = cache,
+            targetProvider = { middleEditTarget }
+        )
+        controller.setLanguage(WordLanguage.EN)
+
+        // 1. Opening Settings and resetting session (hiding keyboard) MUST return to ALPHA main keyboard
+        controller.setPanelMode(KeyboardPanelMode.HIDE_KEYS)
+        assertEquals(KeyboardPanelMode.HIDE_KEYS, controller.uiState.value.panelMode)
+        controller.resetSession()
+        assertEquals(KeyboardPanelMode.ALPHA, controller.uiState.value.panelMode)
+
+        // 2. Compose at end, then user taps middle of sentence (after "Hello") -> finishComposing + external change
+        controller.onKeyChar('s')
+        assertEquals("Hello worlds", text)
+        middleEditTarget.finishComposing()
+        cursor = 5
+        controller.onExternalSelectionChanged()
+
+        // Type " my" right in the middle -> cursor stays in the middle, NOT jumping to right end!
+        controller.onSpace()
+        controller.onKeyChar('m')
+        controller.onKeyChar('y')
+        assertEquals("Hello my worlds", text)
+        assertEquals(8, cursor)
+    }
+
+    @Test
+    fun keyboardController_doubleSpaceRespectsOneThirdSecondThresholdAndBanglishPunctuation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = KeyboardLocalCache.get(context)
+        val buffer = StringBuilder()
+        var composing = ""
+        var nowMs = 1_000L
+
+        val target = object : KeyboardTextTarget {
+            override fun setComposing(text: String) {
+                composing = text
+            }
+            override fun commitText(text: String) {
+                composing = ""
+                buffer.append(text)
+            }
+            override fun finishComposing() {
+                if (composing.isNotEmpty()) {
+                    buffer.append(composing)
+                    composing = ""
+                }
+            }
+            override fun deleteBeforeCursor(count: Int) {
+                val remove = count.coerceAtMost(buffer.length)
+                buffer.delete(buffer.length - remove, buffer.length)
+            }
+            override fun getCharBeforeCursor(): Char? = buffer.lastOrNull()
+            override fun getTextBeforeCursor(count: Int): String {
+                return if (buffer.length <= count) buffer.toString() else buffer.takeLast(count).toString()
+            }
+            override fun moveCursor(delta: Int) {}
+            override fun performEnterAction() {}
+        }
+
+        val controller = KeyboardController(
+            cache = cache,
+            targetProvider = { target },
+            clockMillis = { nowMs }
+        )
+        controller.updateErgonomicsConfig { it.copy(doubleSpacePunctuationEnabled = true) }
+
+        // Verify Banglish display label
+        assertEquals("বাংলিশ", BanglaMode.AVRO_EN_BN.label)
+        assertEquals("বাংলিশ", com.example.data.KeyboardLanguageOption.BANGLISH.label)
+
+        // 1. English: Double-space within 1/3 sec (<= 333 ms) inserts ". "
+        controller.setLanguage(WordLanguage.EN)
+        controller.onKeyChar('h')
+        controller.onKeyChar('i')
+        controller.onSpace() // t = 1000 -> "hi "
+        assertEquals("hi ", buffer.toString())
+        nowMs += 300L // <= 333 ms
+        controller.onSpace()
+        assertEquals("hi. ", buffer.toString())
+
+        // 2. English: Double-space AFTER 1/3 sec (> 333 ms) inserts a normal space instead of "."
+        buffer.clear()
+        controller.onKeyChar('o')
+        controller.onKeyChar('k')
+        nowMs = 5_000L
+        controller.onSpace() // t = 5000 -> "ok "
+        assertEquals("ok ", buffer.toString())
+        nowMs = 5_400L // 400 ms > 333 ms
+        controller.onSpace()
+        assertEquals("ok  ", buffer.toString())
+
+        // 3. Bangla Avro: Double-space at exact 333 ms boundary inserts "। "
+        buffer.clear()
+        controller.selectBanglaMode(BanglaMode.AVRO)
+        controller.onKeyChar('a')
+        controller.onKeyChar('m')
+        controller.onKeyChar('i')
+        nowMs = 10_000L
+        controller.onSpace() // "আমি "
+        nowMs = 10_333L // exactly 1/3 sec -> should insert "। "
+        controller.onSpace()
+        assertEquals("আমি। ", buffer.toString())
+
+        // 4. Both "।" and "." keys commit directly in Bangla mode without altering "." into "।"
+        buffer.clear()
+        controller.onSymbolTap("।")
+        controller.onSymbolTap(".")
+        assertEquals("।.", buffer.toString())
+    }
+
+    @Test
+    fun keyboardController_cyclesOnlyThroughUserChosenLanguagesAndGuardsLastLanguage() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = KeyboardLocalCache.get(context)
+        val controller = KeyboardController(
+            cache = cache,
+            targetProvider = { dummyTarget }
+        )
+        // Reset to all 5 enabled first
+        controller.resetAllSettings()
+        assertEquals(
+            com.example.data.KeyboardLanguageOption.entries,
+            controller.uiState.value.ergonomicsConfig.enabledLanguages
+        )
+
+        // User chooses ONLY English and বাংলিশ (disables Avro, Bijoy, Bijoy Classic)
+        controller.toggleEnabledLanguage(com.example.data.KeyboardLanguageOption.AVRO)
+        controller.toggleEnabledLanguage(com.example.data.KeyboardLanguageOption.BIJOY)
+        controller.toggleEnabledLanguage(com.example.data.KeyboardLanguageOption.BIJOY_CLASSIC)
+
+        assertEquals(
+            listOf(
+                com.example.data.KeyboardLanguageOption.ENGLISH,
+                com.example.data.KeyboardLanguageOption.BANGLISH
+            ),
+            controller.uiState.value.ergonomicsConfig.enabledLanguages
+        )
+
+        // Cycling with 🌐 button must visit ONLY English <-> বাংলিশ
+        controller.selectLanguageOption(com.example.data.KeyboardLanguageOption.ENGLISH)
+        assertEquals(WordLanguage.EN, controller.uiState.value.activeLanguage)
+
+        controller.cycleLanguageMode()
+        assertEquals(WordLanguage.BN, controller.uiState.value.activeLanguage)
+        assertEquals(BanglaMode.AVRO_EN_BN, controller.uiState.value.banglaMode)
+
+        controller.cycleLanguageMode()
+        assertEquals(WordLanguage.EN, controller.uiState.value.activeLanguage)
+
+        // Disabling the currently active language (English) auto-switches to remaining enabled (বাংলিশ)
+        controller.toggleEnabledLanguage(com.example.data.KeyboardLanguageOption.ENGLISH)
+        assertEquals(
+            listOf(com.example.data.KeyboardLanguageOption.BANGLISH),
+            controller.uiState.value.ergonomicsConfig.enabledLanguages
+        )
+        assertEquals(WordLanguage.BN, controller.uiState.value.activeLanguage)
+        assertEquals(BanglaMode.AVRO_EN_BN, controller.uiState.value.banglaMode)
+
+        // Trying to disable the last remaining language (বাংলিশ) is blocked
+        controller.toggleEnabledLanguage(com.example.data.KeyboardLanguageOption.BANGLISH)
+        assertEquals(
+            listOf(com.example.data.KeyboardLanguageOption.BANGLISH),
+            controller.uiState.value.ergonomicsConfig.enabledLanguages
+        )
+
+        // Restore defaults for cleanliness
+        controller.resetAllSettings()
+    }
+
+    @Test
+    fun keyboardController_supportsUserChosenBackgroundAnimationsAndPersistence() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = KeyboardLocalCache.get(context)
+        val controller = KeyboardController(
+            cache = cache,
+            targetProvider = { dummyTarget }
+        )
+
+        // Default is NONE (off)
+        controller.resetAllSettings()
+        assertEquals(
+            com.example.data.KeyboardBackgroundAnimation.NONE,
+            controller.uiState.value.backgroundConfig.animationType
+        )
+        assertFalse(controller.uiState.value.backgroundConfig.hasAnimation)
+
+        // User chooses Butterfly, Rain, Heart, Clouds, etc.
+        listOf(
+            com.example.data.KeyboardBackgroundAnimation.BUTTERFLY,
+            com.example.data.KeyboardBackgroundAnimation.RAIN,
+            com.example.data.KeyboardBackgroundAnimation.HEART,
+            com.example.data.KeyboardBackgroundAnimation.CLOUDS,
+            com.example.data.KeyboardBackgroundAnimation.FIREFLIES,
+            com.example.data.KeyboardBackgroundAnimation.SNOW,
+            com.example.data.KeyboardBackgroundAnimation.PETALS,
+            com.example.data.KeyboardBackgroundAnimation.STARS
+        ).forEach { anim ->
+            controller.updateBackgroundConfig { it.copy(animationType = anim, animationIntensity = 0.85f) }
+            assertEquals(anim, controller.uiState.value.backgroundConfig.animationType)
+            assertEquals(anim, cache.backgroundConfig.value.animationType)
+            assertTrue(controller.uiState.value.backgroundConfig.hasAnimation)
+        }
+
+        // Intensity clamping (0.25f..1.0f)
+        controller.updateBackgroundConfig { it.copy(animationIntensity = 0.05f) }
+        assertEquals(0.25f, controller.uiState.value.backgroundConfig.animationIntensity, 0.001f)
+        controller.updateBackgroundConfig { it.copy(animationIntensity = 2.0f) }
+        assertEquals(1.0f, controller.uiState.value.backgroundConfig.animationIntensity, 0.001f)
+
+        // Reset restores animation to NONE
+        controller.resetAllSettings()
+        assertEquals(
+            com.example.data.KeyboardBackgroundAnimation.NONE,
+            controller.uiState.value.backgroundConfig.animationType
+        )
+        assertFalse(controller.uiState.value.backgroundConfig.hasAnimation)
+    }
 }
+
 
 
 

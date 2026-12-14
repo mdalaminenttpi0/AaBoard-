@@ -73,25 +73,31 @@ class BornoInputMethodService : InputMethodService(),
         captureLatestClip()
     }
 
+    private var lastImeEditMillis: Long = 0L
+
     private val imeTextTarget = object : KeyboardTextTarget {
         private val ic: InputConnection?
             get() = currentInputConnection
 
         override fun setComposing(text: String) {
+            lastImeEditMillis = System.currentTimeMillis()
             ic?.setComposingText(text, 1)
         }
 
         override fun commitText(text: String) {
+            lastImeEditMillis = System.currentTimeMillis()
             ic?.commitText(text, 1)
         }
 
         override fun finishComposing() {
+            lastImeEditMillis = System.currentTimeMillis()
             ic?.finishComposingText()
         }
 
         override fun deleteBeforeCursor(count: Int) {
             val conn = ic ?: return
             if (count <= 0) return
+            lastImeEditMillis = System.currentTimeMillis()
             val selected = conn.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
                 conn.commitText("", 1)
@@ -125,6 +131,7 @@ class BornoInputMethodService : InputMethodService(),
 
         override fun moveCursor(delta: Int) {
             val conn = ic ?: return
+            conn.finishComposingText()
             val keyCode = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
             val steps = kotlin.math.abs(delta).coerceAtMost(12)
             repeat(steps) {
@@ -240,6 +247,8 @@ class BornoInputMethodService : InputMethodService(),
                         startActivity(intent)
                     },
                     onHideKeyboardClick = {
+                        voiceManager.stopListening()
+                        controller.resetSession()
                         requestHideSelf(0)
                     },
                     onOpenStudioThemesClick = {
@@ -275,14 +284,27 @@ class BornoInputMethodService : InputMethodService(),
         candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        val hasCandidates = candidatesStart != -1 && candidatesEnd != -1
+        val cursorOutsideCandidates = hasCandidates &&
+            (newSelStart < candidatesStart || newSelEnd > candidatesEnd || newSelStart != newSelEnd)
         val hasComposingInController = controller.uiState.value.composingRaw.isNotEmpty()
-        if (hasComposingInController) {
-            val noCandidates = candidatesStart == -1 && candidatesEnd == -1
-            val cursorOutsideCandidates = newSelStart < candidatesStart || newSelEnd > candidatesEnd
-            if (noCandidates || cursorOutsideCandidates || newSelStart != newSelEnd) {
-                controller.onExternalSelectionChanged()
-            }
-        } else if (newSelStart != oldSelStart || newSelEnd != oldSelEnd) {
+        val selectionMovedExternally = newSelStart != oldSelStart || newSelEnd != oldSelEnd
+
+        if (cursorOutsideCandidates) {
+            // Critical: clear the editor's stale composing span BEFORE clearing controller state.
+            // Without finishComposingText(), typing in the middle of a sentence replaces the old
+            // composing span at the right end and snaps the cursor back to the right.
+            currentInputConnection?.finishComposingText()
+            controller.onExternalSelectionChanged()
+        } else if (hasComposingInController && newSelStart != newSelEnd) {
+            currentInputConnection?.finishComposingText()
+            controller.onExternalSelectionChanged()
+        } else if (hasComposingInController && !hasCandidates &&
+            System.currentTimeMillis() - lastImeEditMillis > 80L
+        ) {
+            currentInputConnection?.finishComposingText()
+            controller.onExternalSelectionChanged()
+        } else if (!hasComposingInController && !hasCandidates && selectionMovedExternally) {
             controller.onExternalSelectionChanged()
         }
     }

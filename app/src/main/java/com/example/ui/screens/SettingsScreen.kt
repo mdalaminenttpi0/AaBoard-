@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Button
@@ -56,10 +58,12 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.BanglaMode
 import com.example.data.KeyboardHeightPreset
+import com.example.data.KeyboardLanguageOption
 import com.example.data.KeyboardSettings
 import com.example.data.OneHandedMode
 import com.example.data.SuggestionCorrectionLevel
 import com.example.ui.BornoStudioViewModel
+import com.example.ui.theme.BanglaBodyFontFamily
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOut
 import com.google.firebase.auth.FirebaseUser
@@ -103,6 +107,58 @@ fun SettingsScreen(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // User Language Choice Card
+            Text(
+                text = "পছন্দের ভাষা নির্বাচন করুন (Choose Languages)",
+                style = MaterialTheme.typography.titleMedium,
+                fontFamily = BanglaBodyFontFamily
+            )
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                val enabledLangs = ergonomicsConfig.enabledLanguages.ifEmpty { KeyboardLanguageOption.entries }
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "আপনার পছন্দ অনুযায়ী ভাষা চালু বা বন্ধ রাখুন। কীবোর্ডের 🌐 বাটনে শুধু নির্বাচিত ভাষাগুলোই পরিবর্তন হবে (কমপক্ষে ১টি রাখতে হবে)।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = BanglaBodyFontFamily
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        KeyboardLanguageOption.entries.forEach { option ->
+                            val isSelected = option in enabledLangs
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { viewModel.toggleEnabledLanguage(option) },
+                                leadingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                label = { Text(option.label, fontFamily = BanglaBodyFontFamily) },
+                                modifier = Modifier.testTag("settings_enable_lang_${option.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
             // Bangla Layout Mode Card
             Text("Bangla Typing Engine", style = MaterialTheme.typography.titleMedium)
             BanglaMode.entries.forEach { mode ->
@@ -306,7 +362,7 @@ fun SettingsScreen(
                     )
                     SettingToggleRow(
                         title = "Double-Space Period / Dari",
-                        subtitle = "Tap Space twice after a word to insert । (Bangla) or . (English)",
+                        subtitle = "এক সেকেন্ডের ১/৩ সময়ের (০.৩৩ সে.) মধ্যে ডাবল-স্পেস দিলে । / . হবে, নাহলে সাধারণ স্পেস",
                         checked = ergonomicsConfig.doubleSpacePunctuationEnabled,
                         tag = "toggle_double_space",
                         onCheckedChange = { checked ->

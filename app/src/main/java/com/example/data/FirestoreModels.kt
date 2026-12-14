@@ -11,9 +11,29 @@ enum class WordLanguage { EN, BN }
 
 enum class BanglaMode(val label: String, val subtitle: String) {
     AVRO("Avro Phonetic", "Type English letters to get Bangla (e.g. ami -> আমি)"),
-    AVRO_EN_BN("অভ্র ইং-বাং", "Mix Bangla phonetic & English words together seamlessly"),
+    AVRO_EN_BN("বাংলিশ", "Banglish: Bangla phonetic & English words together seamlessly"),
     BIJOY("Bijoy Unicode", "Modern Bijoy layout: consonant then vowel sign (ক + ি = কি)"),
     BIJOY_CLASSIC("বিজয় Classic", "Traditional Bijoy order: ি/ে/ৈ before consonant, link (্), & post-reph (র্)")
+}
+
+enum class KeyboardLanguageOption(
+    val label: String,
+    val language: WordLanguage,
+    val banglaMode: BanglaMode?
+) {
+    ENGLISH("English", WordLanguage.EN, null),
+    AVRO("Avro", WordLanguage.BN, BanglaMode.AVRO),
+    BANGLISH("বাংলিশ", WordLanguage.BN, BanglaMode.AVRO_EN_BN),
+    BIJOY("বিজয়", WordLanguage.BN, BanglaMode.BIJOY),
+    BIJOY_CLASSIC("বিজয় Classic", WordLanguage.BN, BanglaMode.BIJOY_CLASSIC);
+
+    fun matches(activeLanguage: WordLanguage, activeBanglaMode: BanglaMode): Boolean {
+        return if (language == WordLanguage.EN) {
+            activeLanguage == WordLanguage.EN
+        } else {
+            activeLanguage == WordLanguage.BN && activeBanglaMode == banglaMode
+        }
+    }
 }
 
 enum class KeyStyle(val label: String, val cornerDp: Int) {
@@ -79,12 +99,31 @@ data class KeyboardHideConfig(
     val hideLongPressKeys: Boolean = false
 )
 
+enum class KeyboardBackgroundAnimation(
+    val bnLabel: String,
+    val enLabel: String,
+    val emoji: String
+) {
+    NONE("বন্ধ", "Off", "🚫"),
+    BUTTERFLY("প্রজাপতি", "Butterflies", "🦋"),
+    RAIN("বৃষ্টি", "Rain", "🌧️"),
+    HEART("হার্ট", "Hearts", "💖"),
+    CLOUDS("মেঘ", "Clouds", "☁️"),
+    FIREFLIES("জোনাকি", "Fireflies", "✨"),
+    SNOW("তুষার", "Snow", "❄️"),
+    PETALS("পাপড়ি", "Petals", "🌸"),
+    STARS("তারা", "Stars", "🌟")
+}
+
 data class KeyboardBackgroundConfig(
     val imagePath: String? = null,
     val overlayAlpha: Float = 0.45f,
-    val keyBgAlpha: Float = 0.78f
+    val keyBgAlpha: Float = 0.78f,
+    val animationType: KeyboardBackgroundAnimation = KeyboardBackgroundAnimation.NONE,
+    val animationIntensity: Float = 0.78f
 ) {
     val hasCustomImage: Boolean get() = !imagePath.isNullOrBlank()
+    val hasAnimation: Boolean get() = animationType != KeyboardBackgroundAnimation.NONE
 }
 
 enum class KeyboardHeightPreset(val label: String, val keyHeightDp: Int, val numberRowHeightDp: Int) {
@@ -127,7 +166,8 @@ data class KeyboardErgonomicsConfig(
     val tactile3dKeysEnabled: Boolean = true,
     val suggestionLevel: SuggestionCorrectionLevel = SuggestionCorrectionLevel.MEDIUM,
     val keyClickSoundEnabled: Boolean = false,
-    val keyFontSizePreset: KeyFontSizePreset = KeyFontSizePreset.NORMAL
+    val keyFontSizePreset: KeyFontSizePreset = KeyFontSizePreset.NORMAL,
+    val enabledLanguages: List<KeyboardLanguageOption> = KeyboardLanguageOption.entries
 )
 
 data class ClipboardItem(

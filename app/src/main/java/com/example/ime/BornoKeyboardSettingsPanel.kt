@@ -47,10 +47,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.BanglaMode
 import com.example.data.KeyFontSizePreset
+import com.example.data.KeyboardBackgroundAnimation
 import com.example.data.KeyboardBackgroundConfig
 import com.example.data.KeyboardErgonomicsConfig
 import com.example.data.KeyboardHeightPreset
 import com.example.data.KeyboardHideConfig
+import com.example.data.KeyboardLanguageOption
 import com.example.data.KeyboardSettings
 import com.example.data.KeyboardThemePalette
 import com.example.data.OneHandedMode
@@ -63,7 +65,7 @@ import kotlin.math.roundToInt
 private enum class InKeyboardSettingsTab(val label: String, val tag: String) {
     GENERAL("সাধারণ", "ime_tab_general"),
     PRO("প্রো ও সাইজ", "ime_tab_pro"),
-    THEMES("থিম ও ছবি", "ime_tab_themes"),
+    THEMES("থিম/এনিমেশন", "ime_tab_themes"),
     KEYS("হাইড-কী", "ime_tab_keys")
 }
 
@@ -73,6 +75,7 @@ internal fun InKeyboardSettingsPanel(
     palette: KeyboardThemePalette,
     onSelectLanguage: (WordLanguage) -> Unit,
     onSelectBanglaMode: (BanglaMode) -> Unit,
+    onToggleEnabledLanguage: (KeyboardLanguageOption) -> Unit,
     onUpdateSettings: ((KeyboardSettings) -> KeyboardSettings) -> Unit,
     onApplyTheme: (themeId: String, cornerRadiusDp: Int?) -> Unit,
     onUpdateBackground: ((KeyboardBackgroundConfig) -> KeyboardBackgroundConfig) -> Unit,
@@ -200,8 +203,72 @@ internal fun InKeyboardSettingsPanel(
                 ) {
                     item {
                         SettingsSectionCard(palette = palette) {
+                            val enabledLangs = ergo.enabledLanguages.ifEmpty { KeyboardLanguageOption.entries }
                             Text(
-                                text = "ভাষা ও বাংলা মোড (Language & Layout)",
+                                text = "পছন্দের ভাষা বাছাই করুন (Choose Languages • 🌐)",
+                                color = palette.keyTextColor.copy(alpha = 0.88f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = BanglaBodyFontFamily
+                            )
+                            Text(
+                                text = "ট্যাপ করে চালু/বন্ধ করুন — 🌐 বাটনে শুধু এগুলোই আসবে",
+                                color = palette.keyTextColor.copy(alpha = 0.58f),
+                                fontSize = 10.sp,
+                                fontFamily = BanglaBodyFontFamily
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                KeyboardLanguageOption.entries.forEach { option ->
+                                    val isEnabled = option in enabledLangs
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isEnabled) palette.primaryColor else palette.specialKeyBgColor)
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isEnabled) palette.accentColor.copy(alpha = 0.75f) else chipRim,
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable { onToggleEnabledLanguage(option) }
+                                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                                            .testTag("ime_setting_enable_lang_${option.name.lowercase()}")
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (isEnabled) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Spacer(Modifier.width(3.dp))
+                                            }
+                                            Text(
+                                                text = option.label,
+                                                color = if (isEnabled) Color.White else palette.keyTextColor.copy(alpha = 0.72f),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFamily = BanglaBodyFontFamily,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        SettingsSectionCard(palette = palette) {
+                            val enabledLangs = ergo.enabledLanguages.ifEmpty { KeyboardLanguageOption.entries }
+                            Text(
+                                text = "এখন সক্রিয় ভাষা (Active Language Now)",
                                 color = palette.keyTextColor.copy(alpha = 0.8f),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -214,52 +281,35 @@ internal fun InKeyboardSettingsPanel(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                ModePillChip(
-                                    label = "English",
-                                    selected = uiState.activeLanguage == WordLanguage.EN,
-                                    palette = palette,
-                                    tag = "ime_setting_lang_en",
-                                    onClick = { onSelectLanguage(WordLanguage.EN) }
-                                )
-                                ModePillChip(
-                                    label = "Avro",
-                                    selected = uiState.activeLanguage == WordLanguage.BN &&
-                                        uiState.banglaMode == BanglaMode.AVRO,
-                                    palette = palette,
-                                    tag = "ime_setting_mode_avro",
-                                    onClick = { onSelectBanglaMode(BanglaMode.AVRO) }
-                                )
-                                ModePillChip(
-                                    label = "অভ্র ইং-বাং",
-                                    selected = uiState.activeLanguage == WordLanguage.BN &&
-                                        uiState.banglaMode == BanglaMode.AVRO_EN_BN,
-                                    palette = palette,
-                                    tag = "ime_setting_mode_avro_en_bn",
-                                    onClick = { onSelectBanglaMode(BanglaMode.AVRO_EN_BN) }
-                                )
-                                ModePillChip(
-                                    label = "বিজয়",
-                                    selected = uiState.activeLanguage == WordLanguage.BN &&
-                                        uiState.banglaMode == BanglaMode.BIJOY,
-                                    palette = palette,
-                                    tag = "ime_setting_mode_bijoy",
-                                    onClick = { onSelectBanglaMode(BanglaMode.BIJOY) }
-                                )
-                                ModePillChip(
-                                    label = "Classic",
-                                    selected = uiState.activeLanguage == WordLanguage.BN &&
-                                        uiState.banglaMode == BanglaMode.BIJOY_CLASSIC,
-                                    palette = palette,
-                                    tag = "ime_setting_mode_bijoy_classic",
-                                    onClick = { onSelectBanglaMode(BanglaMode.BIJOY_CLASSIC) }
-                                )
+                                enabledLangs.forEach { option ->
+                                    val tag = when (option) {
+                                        KeyboardLanguageOption.ENGLISH -> "ime_setting_lang_en"
+                                        KeyboardLanguageOption.AVRO -> "ime_setting_mode_avro"
+                                        KeyboardLanguageOption.BANGLISH -> "ime_setting_mode_avro_en_bn"
+                                        KeyboardLanguageOption.BIJOY -> "ime_setting_mode_bijoy"
+                                        KeyboardLanguageOption.BIJOY_CLASSIC -> "ime_setting_mode_bijoy_classic"
+                                    }
+                                    ModePillChip(
+                                        label = option.label,
+                                        selected = option.matches(uiState.activeLanguage, uiState.banglaMode),
+                                        palette = palette,
+                                        tag = tag,
+                                        onClick = {
+                                            if (option.language == WordLanguage.EN) {
+                                                onSelectLanguage(WordLanguage.EN)
+                                            } else if (option.banglaMode != null) {
+                                                onSelectBanglaMode(option.banglaMode)
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
 
                     item {
                         InKeyboardSwitchRow(
-                            title = "3D ট্যাকটাইল কী (3D Tactile Keycaps)",
+                            title = "3D ক্রিস্টাল গ্লাস কী (3D Crystal Glass Keys)",
                             checked = ergo.tactile3dKeysEnabled,
                             palette = palette,
                             tag = "hide_drawer_3d_chip",
@@ -526,7 +576,7 @@ internal fun InKeyboardSettingsPanel(
 
                     item {
                         InKeyboardSwitchRow(
-                            title = "ডাবল-স্পেস দাড়ি/ডট (Double-Space । / .)",
+                            title = "ডাবল-স্পেস দাড়ি/ডট (১/৩ সে. মধ্যে । / .)",
                             checked = ergo.doubleSpacePunctuationEnabled,
                             palette = palette,
                             tag = "ime_setting_double_space",
@@ -564,6 +614,80 @@ internal fun InKeyboardSettingsPanel(
                         .height(172.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    item {
+                        SettingsSectionCard(palette = palette) {
+                            Text(
+                                text = "ব্যাকগ্রাউন্ড এনিমেশন (Background Animation)",
+                                color = palette.keyTextColor.copy(alpha = 0.88f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = BanglaBodyFontFamily
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                KeyboardBackgroundAnimation.entries.forEach { anim ->
+                                    val isSelected = bgConfig.animationType == anim
+                                    ModePillChip(
+                                        label = "${anim.emoji} ${anim.bnLabel}",
+                                        selected = isSelected,
+                                        palette = palette,
+                                        tag = "ime_bg_anim_${anim.name.lowercase()}",
+                                        onClick = {
+                                            onUpdateBackground { it.copy(animationType = anim) }
+                                        }
+                                    )
+                                }
+                            }
+                            if (bgConfig.hasAnimation) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "এনিমেশন উজ্জ্বলতা: ${(bgConfig.animationIntensity * 100).roundToInt()}%",
+                                    color = palette.keyTextColor,
+                                    fontSize = 10.sp,
+                                    fontFamily = BanglaBodyFontFamily
+                                )
+                                Slider(
+                                    value = bgConfig.animationIntensity,
+                                    onValueChange = { level ->
+                                        onUpdateBackground { it.copy(animationIntensity = level) }
+                                    },
+                                    valueRange = 0.25f..1f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = palette.primaryColor,
+                                        activeTrackColor = palette.primaryColor,
+                                        inactiveTrackColor = palette.specialKeyBgColor
+                                    ),
+                                    modifier = Modifier.testTag("ime_bg_anim_intensity_slider")
+                                )
+                                if (!bgConfig.hasCustomImage) {
+                                    Text(
+                                        text = "কী স্বচ্ছতা (Key Opacity): ${(bgConfig.keyBgAlpha * 100).roundToInt()}%",
+                                        color = palette.keyTextColor,
+                                        fontSize = 10.sp,
+                                        fontFamily = BanglaBodyFontFamily
+                                    )
+                                    Slider(
+                                        value = bgConfig.keyBgAlpha,
+                                        onValueChange = { alpha ->
+                                            onUpdateBackground { it.copy(keyBgAlpha = alpha) }
+                                        },
+                                        valueRange = 0.30f..0.95f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = palette.primaryColor,
+                                            activeTrackColor = palette.primaryColor,
+                                            inactiveTrackColor = palette.specialKeyBgColor
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     items(allThemeOptions.chunked(2)) { rowThemes ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),

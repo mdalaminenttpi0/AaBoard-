@@ -94,8 +94,8 @@ internal data class KeyPreviewInfo(
 )
 
 /**
- * Draws a true 3D mechanical/tactile keycap base skirt + ambient drop shadow underneath the keycap face,
- * and translates the keycap face downward when pressed for physical key-travel feel.
+ * Draws a 3D Crystal Glass extruded bevel base + soft refractive caustic drop shadow underneath
+ * the keycap face, and translates the crystal cap downward when pressed for tactile key-travel.
  */
 @Composable
 private fun Modifier.tactile3dKeyBase(
@@ -103,14 +103,21 @@ private fun Modifier.tactile3dKeyBase(
     isLight: Boolean,
     corner: Dp,
     pressed: Boolean,
-    enabled3d: Boolean
+    enabled3d: Boolean,
+    accentColor: Color = Color(0xFF38BDF8)
 ): Modifier {
-    val skirtColor = remember(faceColor, isLight) {
-        if (isLight) lerp(faceColor, Color(0xFF475569), 0.34f)
-        else lerp(faceColor, Color.Black, 0.62f)
+    val crystalBaseColor = remember(faceColor, isLight, accentColor) {
+        if (isLight) {
+            lerp(lerp(faceColor, Color(0xFF64748B), 0.28f), accentColor, 0.10f).copy(alpha = 0.88f)
+        } else {
+            lerp(lerp(faceColor, Color.Black, 0.56f), accentColor, 0.16f).copy(alpha = 0.92f)
+        }
+    }
+    val crystalEdgeHighlight = remember(isLight, accentColor) {
+        if (isLight) Color.White.copy(alpha = 0.58f) else accentColor.copy(alpha = 0.28f)
     }
     val shadowColor = remember(isLight) {
-        if (isLight) Color.Black.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.50f)
+        if (isLight) Color(0xFF0F172A).copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.58f)
     }
     val pressTravel by animateDpAsState(
         targetValue = if (pressed && enabled3d) 2.5.dp else 0.dp,
@@ -123,21 +130,30 @@ private fun Modifier.tactile3dKeyBase(
             val radiusPx = corner.toPx()
             val cr = CornerRadius(radiusPx, radiusPx)
             if (enabled3d) {
-                val dropPx = 4.5.dp.toPx()
-                val skirtPx = 3.5.dp.toPx()
-                // Ambient ground shadow
+                val dropPx = if (pressed) 2.dp.toPx() else 5.dp.toPx()
+                val skirtPx = if (pressed) 1.5.dp.toPx() else 3.8.dp.toPx()
+                // Soft ambient ground shadow
                 drawRoundRect(
                     color = shadowColor,
-                    topLeft = Offset(0.5.dp.toPx(), dropPx),
-                    size = Size(size.width - 1.dp.toPx(), size.height),
+                    topLeft = Offset(0.6.dp.toPx(), dropPx),
+                    size = Size(size.width - 1.2.dp.toPx(), size.height),
                     cornerRadius = cr
                 )
-                // Extruded 3D side/bottom skirt
+                // Extruded 3D crystal prism base skirt
                 drawRoundRect(
-                    color = skirtColor,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(crystalBaseColor, crystalBaseColor.copy(alpha = 0.72f))
+                    ),
                     topLeft = Offset(0f, skirtPx),
                     size = Size(size.width, size.height),
                     cornerRadius = cr
+                )
+                // Subtle refractive crystal rim along the bottom bevel lip
+                drawRoundRect(
+                    color = crystalEdgeHighlight,
+                    topLeft = Offset(1.dp.toPx(), skirtPx + size.height - 1.4.dp.toPx()),
+                    size = Size((size.width - 2.dp.toPx()).coerceAtLeast(0f), 1.1.dp.toPx()),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx)
                 )
             } else {
                 drawRoundRect(
@@ -159,13 +175,104 @@ private fun keycapFaceBrush(
     primaryColor: Color,
     enabled3d: Boolean
 ): Brush {
-    val effectiveBase = if (pressed) lerp(baseColor, primaryColor, 0.35f) else baseColor
+    val effectiveBase = if (pressed) lerp(baseColor, primaryColor, 0.38f) else baseColor
     if (!enabled3d) {
         return Brush.verticalGradient(listOf(effectiveBase, effectiveBase))
     }
-    val top = lerp(effectiveBase, Color.White, if (isLight) 0.36f else 0.14f)
-    val bottom = lerp(effectiveBase, Color.Black, if (isLight) 0.06f else 0.16f)
-    return Brush.verticalGradient(colors = listOf(top, effectiveBase, bottom))
+    // Frosted translucent 3D crystal glass body with cool diagonal light depth
+    val crystalAlpha = (effectiveBase.alpha * if (isLight) 0.90f else 0.84f).coerceIn(0.42f, 0.94f)
+    val topGlass = lerp(effectiveBase, Color.White, if (isLight) 0.62f else 0.30f).copy(alpha = (crystalAlpha + 0.06f).coerceAtMost(0.96f))
+    val midGlass = effectiveBase.copy(alpha = crystalAlpha)
+    val bottomGlass = lerp(effectiveBase, primaryColor, if (isLight) 0.08f else 0.16f).copy(alpha = (crystalAlpha + 0.04f).coerceAtMost(0.95f))
+    return Brush.verticalGradient(colors = listOf(topGlass, midGlass, bottomGlass))
+}
+
+@Composable
+private fun crystalGlassBorderBrush(
+    isLight: Boolean,
+    accentColor: Color,
+    pressed: Boolean,
+    enabled3d: Boolean
+): Brush {
+    if (!enabled3d) {
+        val edge = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.10f)
+        return Brush.verticalGradient(listOf(edge, edge))
+    }
+    val topSpec = if (pressed) {
+        accentColor.copy(alpha = 0.92f)
+    } else if (isLight) {
+        Color.White.copy(alpha = 0.96f)
+    } else {
+        Color.White.copy(alpha = 0.56f)
+    }
+    val midRefract = if (isLight) {
+        accentColor.copy(alpha = 0.24f)
+    } else {
+        accentColor.copy(alpha = 0.32f)
+    }
+    val bottomEdge = if (isLight) {
+        Color(0xFF0F172A).copy(alpha = 0.16f)
+    } else {
+        Color.White.copy(alpha = 0.14f)
+    }
+    return Brush.linearGradient(colors = listOf(topSpec, midRefract, bottomEdge))
+}
+
+private fun Modifier.crystalGlassSheen(
+    isLight: Boolean,
+    accentColor: Color,
+    corner: Dp,
+    pressed: Boolean,
+    enabled3d: Boolean
+): Modifier {
+    if (!enabled3d) return this
+    return this.drawBehind {
+        val radiusPx = corner.toPx()
+        // Upper crystal glass specular gloss reflection (top ~48% of keycap)
+        val sheenHeight = size.height * 0.48f
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isLight) 0.62f else 0.32f),
+                    Color.White.copy(alpha = if (isLight) 0.18f else 0.08f),
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = sheenHeight
+            ),
+            topLeft = Offset(1.dp.toPx(), 0.5.dp.toPx()),
+            size = Size((size.width - 2.dp.toPx()).coerceAtLeast(0f), sheenHeight),
+            cornerRadius = CornerRadius(radiusPx, radiusPx)
+        )
+        // Diagonal crystal prism gleam across top-left facet
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isLight) 0.36f else 0.18f),
+                    Color.Transparent,
+                    accentColor.copy(alpha = if (pressed) 0.28f else 0.12f)
+                )
+            ),
+            topLeft = Offset.Zero,
+            size = size,
+            cornerRadius = CornerRadius(radiusPx, radiusPx)
+        )
+        // Bottom inner caustic light bounce
+        val causticHeight = size.height * 0.24f
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    (if (pressed) accentColor else Color.White).copy(alpha = if (isLight) 0.26f else 0.15f)
+                ),
+                startY = size.height - causticHeight,
+                endY = size.height
+            ),
+            topLeft = Offset(1.dp.toPx(), size.height - causticHeight),
+            size = Size((size.width - 2.dp.toPx()).coerceAtLeast(0f), causticHeight),
+            cornerRadius = CornerRadius(radiusPx, radiusPx)
+        )
+    }
 }
 
 @Composable
@@ -802,7 +909,7 @@ internal fun SymbolsKeyboardPanel(
                 keyHeight = keyHeight,
                 fontSizeSp = 13,
                 tactile3dEnabled = tactile3dEnabled,
-                modifier = Modifier.weight(3.5f),
+                modifier = Modifier.weight(2.9f),
                 onClick = onSpace
             )
             if (onEmojiPanelTap != null && !hideConfig.hideEmojiKey) {
@@ -815,20 +922,34 @@ internal fun SymbolsKeyboardPanel(
                     isActive = false,
                     tactile3dEnabled = tactile3dEnabled,
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(0.85f)
                         .testTag("sym_emoji_key"),
                     onClick = onEmojiPanelTap
                 )
             }
             if (!hideConfig.hidePeriodKey) {
                 KeyButton(
-                    label = if (isBangla) "।" else ".",
+                    label = "।",
+                    palette = palette,
+                    corner = keyCorner,
+                    keyHeight = keyHeight,
+                    overrideFont = BanglaBodyFontFamily,
+                    tactile3dEnabled = tactile3dEnabled,
+                    modifier = Modifier
+                        .weight(0.78f)
+                        .testTag("sym_dari_key"),
+                    onClick = { onSymbolTap("।") }
+                )
+                KeyButton(
+                    label = ".",
                     palette = palette,
                     corner = keyCorner,
                     keyHeight = keyHeight,
                     tactile3dEnabled = tactile3dEnabled,
-                    modifier = Modifier.weight(0.95f),
-                    onClick = { onSymbolTap(if (isBangla) "।" else ".") }
+                    modifier = Modifier
+                        .weight(0.78f)
+                        .testTag("sym_period_key"),
+                    onClick = { onSymbolTap(".") }
                 )
             }
             if (hideConfig.hideSuggestionBar && !hideConfig.hideKeyboardDismissKey && onHideKeyboardClick != null) {
@@ -898,14 +1019,6 @@ internal fun KeyButton(
         }
     }
 
-    val topRimColor = remember(palette, tactile3dEnabled) {
-        when {
-            !tactile3dEnabled -> if (palette.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.08f)
-            palette.isLight -> Color.White.copy(alpha = 0.90f)
-            else -> Color.White.copy(alpha = 0.22f)
-        }
-    }
-
     Box(
         modifier = modifier
             .height(keyHeight)
@@ -914,7 +1027,8 @@ internal fun KeyButton(
                 isLight = palette.isLight,
                 corner = corner,
                 pressed = pressed,
-                enabled3d = tactile3dEnabled
+                enabled3d = tactile3dEnabled,
+                accentColor = palette.accentColor
             )
             .onGloballyPositioned { ownCoords = it }
             .clip(RoundedCornerShape(corner))
@@ -927,13 +1041,20 @@ internal fun KeyButton(
                     enabled3d = tactile3dEnabled
                 )
             )
+            .crystalGlassSheen(
+                isLight = palette.isLight,
+                accentColor = palette.accentColor,
+                corner = corner,
+                pressed = pressed,
+                enabled3d = tactile3dEnabled
+            )
             .border(
-                width = if (tactile3dEnabled) 1.dp else 0.75.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        topRimColor,
-                        if (palette.isLight) Color.Black.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.28f)
-                    )
+                width = if (tactile3dEnabled) 1.15.dp else 0.75.dp,
+                brush = crystalGlassBorderBrush(
+                    isLight = palette.isLight,
+                    accentColor = palette.accentColor,
+                    pressed = pressed,
+                    enabled3d = tactile3dEnabled
                 ),
                 shape = RoundedCornerShape(corner)
             )
@@ -990,8 +1111,7 @@ internal fun SpaceGlideKeyButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
-    val faceColor = if (isGliding) palette.primaryColor.copy(alpha = 0.35f) else palette.keyBgColor
-    val topRim = if (palette.isLight) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.20f)
+    val faceColor = if (isGliding) palette.primaryColor.copy(alpha = 0.40f) else palette.keyBgColor
 
     Box(
         modifier = modifier
@@ -1001,7 +1121,8 @@ internal fun SpaceGlideKeyButton(
                 isLight = palette.isLight,
                 corner = corner,
                 pressed = pressed || isGliding,
-                enabled3d = tactile3dEnabled
+                enabled3d = tactile3dEnabled,
+                accentColor = palette.accentColor
             )
             .clip(RoundedCornerShape(corner))
             .background(
@@ -1013,9 +1134,21 @@ internal fun SpaceGlideKeyButton(
                     enabled3d = tactile3dEnabled
                 )
             )
+            .crystalGlassSheen(
+                isLight = palette.isLight,
+                accentColor = palette.accentColor,
+                corner = corner,
+                pressed = pressed || isGliding,
+                enabled3d = tactile3dEnabled
+            )
             .border(
-                width = if (isGliding) 1.25.dp else 1.dp,
-                color = if (isGliding) palette.primaryColor else topRim,
+                width = if (isGliding) 1.35.dp else 1.15.dp,
+                brush = crystalGlassBorderBrush(
+                    isLight = palette.isLight,
+                    accentColor = if (isGliding) palette.primaryColor else palette.accentColor,
+                    pressed = pressed || isGliding,
+                    enabled3d = tactile3dEnabled
+                ),
                 shape = RoundedCornerShape(corner)
             )
             .then(
@@ -1099,8 +1232,6 @@ internal fun RepeatBackspaceKey(
         }
     }
 
-    val topRim = if (palette.isLight) Color.White.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.18f)
-
     Box(
         modifier = modifier
             .height(keyHeight)
@@ -1109,7 +1240,8 @@ internal fun RepeatBackspaceKey(
                 isLight = palette.isLight,
                 corner = corner,
                 pressed = isHeld,
-                enabled3d = tactile3dEnabled
+                enabled3d = tactile3dEnabled,
+                accentColor = palette.accentColor
             )
             .clip(RoundedCornerShape(corner))
             .background(
@@ -1121,7 +1253,23 @@ internal fun RepeatBackspaceKey(
                     enabled3d = tactile3dEnabled
                 )
             )
-            .border(1.dp, topRim, RoundedCornerShape(corner))
+            .crystalGlassSheen(
+                isLight = palette.isLight,
+                accentColor = palette.accentColor,
+                corner = corner,
+                pressed = isHeld,
+                enabled3d = tactile3dEnabled
+            )
+            .border(
+                width = 1.15.dp,
+                brush = crystalGlassBorderBrush(
+                    isLight = palette.isLight,
+                    accentColor = palette.accentColor,
+                    pressed = isHeld,
+                    enabled3d = tactile3dEnabled
+                ),
+                shape = RoundedCornerShape(corner)
+            )
             .semantics {
                 onClick(label = "Backspace") {
                     latestBackspace()
@@ -1190,7 +1338,6 @@ internal fun SpecialIconKey(
     val pressed by interactionSource.collectIsPressedAsState()
     val bg = if (isActive) palette.primaryColor else palette.specialKeyBgColor
     val fg = if (isActive) Color.White else palette.keyTextColor
-    val topRim = if (isActive || !palette.isLight) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.80f)
 
     Box(
         modifier = modifier
@@ -1200,7 +1347,8 @@ internal fun SpecialIconKey(
                 isLight = palette.isLight && !isActive,
                 corner = corner,
                 pressed = pressed,
-                enabled3d = tactile3dEnabled
+                enabled3d = tactile3dEnabled,
+                accentColor = palette.accentColor
             )
             .clip(RoundedCornerShape(corner))
             .background(
@@ -1212,7 +1360,23 @@ internal fun SpecialIconKey(
                     enabled3d = tactile3dEnabled
                 )
             )
-            .border(1.dp, topRim, RoundedCornerShape(corner))
+            .crystalGlassSheen(
+                isLight = palette.isLight && !isActive,
+                accentColor = palette.accentColor,
+                corner = corner,
+                pressed = pressed || isActive,
+                enabled3d = tactile3dEnabled
+            )
+            .border(
+                width = 1.15.dp,
+                brush = crystalGlassBorderBrush(
+                    isLight = palette.isLight && !isActive,
+                    accentColor = palette.accentColor,
+                    pressed = pressed || isActive,
+                    enabled3d = tactile3dEnabled
+                ),
+                shape = RoundedCornerShape(corner)
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = palette.primaryColor),
@@ -1251,7 +1415,6 @@ internal fun SpecialTextKey(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val topRim = if (palette.isLight) Color.White.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.18f)
 
     Box(
         modifier = modifier
@@ -1261,7 +1424,8 @@ internal fun SpecialTextKey(
                 isLight = palette.isLight,
                 corner = corner,
                 pressed = pressed,
-                enabled3d = tactile3dEnabled
+                enabled3d = tactile3dEnabled,
+                accentColor = palette.accentColor
             )
             .clip(RoundedCornerShape(corner))
             .background(
@@ -1273,7 +1437,23 @@ internal fun SpecialTextKey(
                     enabled3d = tactile3dEnabled
                 )
             )
-            .border(1.dp, topRim, RoundedCornerShape(corner))
+            .crystalGlassSheen(
+                isLight = palette.isLight,
+                accentColor = palette.accentColor,
+                corner = corner,
+                pressed = pressed,
+                enabled3d = tactile3dEnabled
+            )
+            .border(
+                width = 1.15.dp,
+                brush = crystalGlassBorderBrush(
+                    isLight = palette.isLight,
+                    accentColor = palette.accentColor,
+                    pressed = pressed,
+                    enabled3d = tactile3dEnabled
+                ),
+                shape = RoundedCornerShape(corner)
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, color = palette.primaryColor),
@@ -1290,3 +1470,4 @@ internal fun SpecialTextKey(
         )
     }
 }
+

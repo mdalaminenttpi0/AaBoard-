@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,10 +63,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -78,6 +81,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.BanglaMode
 import com.example.data.CustomTheme
+import com.example.data.KeyboardLanguageOption
 import com.example.data.KeyboardSettings
 import com.example.data.PresetKeyboardThemes
 import com.example.data.WordLanguage
@@ -418,56 +422,35 @@ fun StudioSandboxScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
-                    selected = keyboardState.activeLanguage == WordLanguage.EN,
-                    onClick = {
-                        if (keyboardState.activeLanguage != WordLanguage.EN) {
-                            controller.toggleLanguage()
-                        }
-                    },
-                    label = { Text("English") },
-                    modifier = Modifier.testTag("sandbox_lang_en")
-                )
-                FilterChip(
-                    selected = keyboardState.activeLanguage == WordLanguage.BN &&
-                        keyboardState.banglaMode == BanglaMode.AVRO,
-                    onClick = {
-                        viewModel.setBanglaMode(BanglaMode.AVRO)
-                        controller.selectBanglaMode(BanglaMode.AVRO)
-                    },
-                    label = { Text("বাংলা Avro", fontFamily = BanglaBodyFontFamily) },
-                    modifier = Modifier.testTag("sandbox_lang_avro")
-                )
-                FilterChip(
-                    selected = keyboardState.activeLanguage == WordLanguage.BN &&
-                        keyboardState.banglaMode == BanglaMode.AVRO_EN_BN,
-                    onClick = {
-                        viewModel.setBanglaMode(BanglaMode.AVRO_EN_BN)
-                        controller.selectBanglaMode(BanglaMode.AVRO_EN_BN)
-                    },
-                    label = { Text("অভ্র ইং-বাং", fontFamily = BanglaBodyFontFamily) },
-                    modifier = Modifier.testTag("sandbox_lang_avro_en_bn")
-                )
-                FilterChip(
-                    selected = keyboardState.activeLanguage == WordLanguage.BN &&
-                        keyboardState.banglaMode == BanglaMode.BIJOY,
-                    onClick = {
-                        viewModel.setBanglaMode(BanglaMode.BIJOY)
-                        controller.selectBanglaMode(BanglaMode.BIJOY)
-                    },
-                    label = { Text("বিজয় Unicode", fontFamily = BanglaBodyFontFamily) },
-                    modifier = Modifier.testTag("sandbox_lang_bijoy")
-                )
-                FilterChip(
-                    selected = keyboardState.activeLanguage == WordLanguage.BN &&
-                        keyboardState.banglaMode == BanglaMode.BIJOY_CLASSIC,
-                    onClick = {
-                        viewModel.setBanglaMode(BanglaMode.BIJOY_CLASSIC)
-                        controller.selectBanglaMode(BanglaMode.BIJOY_CLASSIC)
-                    },
-                    label = { Text("বিজয় Classic", fontFamily = BanglaBodyFontFamily) },
-                    modifier = Modifier.testTag("sandbox_lang_bijoy_classic")
-                )
+                val enabledLanguages = keyboardState.ergonomicsConfig.enabledLanguages
+                    .ifEmpty { KeyboardLanguageOption.entries }
+                enabledLanguages.forEach { option ->
+                    val tag = when (option) {
+                        KeyboardLanguageOption.ENGLISH -> "sandbox_lang_en"
+                        KeyboardLanguageOption.AVRO -> "sandbox_lang_avro"
+                        KeyboardLanguageOption.BANGLISH -> "sandbox_lang_avro_en_bn"
+                        KeyboardLanguageOption.BIJOY -> "sandbox_lang_bijoy"
+                        KeyboardLanguageOption.BIJOY_CLASSIC -> "sandbox_lang_bijoy_classic"
+                    }
+                    val chipText = when (option) {
+                        KeyboardLanguageOption.ENGLISH -> "English"
+                        KeyboardLanguageOption.AVRO -> "বাংলা Avro"
+                        KeyboardLanguageOption.BANGLISH -> "বাংলিশ"
+                        KeyboardLanguageOption.BIJOY -> "বিজয় Unicode"
+                        KeyboardLanguageOption.BIJOY_CLASSIC -> "বিজয় Classic"
+                    }
+                    FilterChip(
+                        selected = option.matches(keyboardState.activeLanguage, keyboardState.banglaMode),
+                        onClick = {
+                            if (option.banglaMode != null) {
+                                viewModel.setBanglaMode(option.banglaMode)
+                            }
+                            controller.selectLanguageOption(option)
+                        },
+                        label = { Text(chipText, fontFamily = BanglaBodyFontFamily) },
+                        modifier = Modifier.testTag(tag)
+                    )
+                }
             }
 
             if (!hasMicPermission) {
@@ -693,11 +676,30 @@ fun StudioSandboxScreen(
                                 }
                                 append(afterCursor)
                             }
+                            var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
                             Text(
                                 text = displayAnnotated,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontFamily = sandboxFontFamily,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                onTextLayout = { textLayoutResult = it },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(committedText, composingText, cursorIndex) {
+                                        detectTapGestures { tapOffset ->
+                                            val layout = textLayoutResult ?: return@detectTapGestures
+                                            val rawCharIdx = layout.getOffsetForPosition(tapOffset)
+                                            // Commit active composing first so cursor placement stays exact
+                                            val currentSafe = cursorIndex.coerceIn(0, committedText.length)
+                                            val pipeIndex = currentSafe + composingText.length
+                                            val adjustedIdx = if (rawCharIdx > pipeIndex) rawCharIdx - 1 else rawCharIdx
+                                            if (composingText.isNotEmpty()) {
+                                                sandboxTarget.finishComposing()
+                                                controller.onExternalSelectionChanged()
+                                            }
+                                            cursorIndex = adjustedIdx.coerceIn(0, committedText.length)
+                                        }
+                                    }
                             )
                         }
 
@@ -790,6 +792,8 @@ fun StudioSandboxScreen(
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         },
                         onHideKeyboardClick = {
+                            voiceManager.stopListening()
+                            controller.resetSession()
                             isKeyboardVisible = false
                         },
                         onOpenStudioThemesClick = onNavigateToThemes,
@@ -804,7 +808,10 @@ fun StudioSandboxScreen(
                 }
             } else {
                 OutlinedButton(
-                    onClick = { isKeyboardVisible = true },
+                    onClick = {
+                        controller.resetSession()
+                        isKeyboardVisible = true
+                    },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()

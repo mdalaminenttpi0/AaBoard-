@@ -15,6 +15,7 @@ import com.example.data.KeyboardBackgroundConfig
 import com.example.data.KeyboardBackgroundStorage
 import com.example.data.KeyboardErgonomicsConfig
 import com.example.data.KeyboardHideConfig
+import com.example.data.KeyboardLanguageOption
 import com.example.data.KeyboardLocalCache
 import com.example.data.KeyboardSettings
 import com.example.data.WordLanguage
@@ -379,6 +380,32 @@ class BornoStudioViewModel(
 
     fun updateErgonomicsConfig(transform: (KeyboardErgonomicsConfig) -> KeyboardErgonomicsConfig) {
         cache.updateErgonomicsConfig(transform(cache.ergonomicsConfig.value))
+    }
+
+    fun toggleEnabledLanguage(option: KeyboardLanguageOption) {
+        val currentEnabled = cache.ergonomicsConfig.value.enabledLanguages
+            .ifEmpty { KeyboardLanguageOption.entries }
+        val nextEnabled = if (option in currentEnabled) {
+            if (currentEnabled.size <= 1) {
+                _statusMessage.value = "কমপক্ষে ১টি ভাষা চালু রাখতে হবে"
+                return
+            }
+            currentEnabled.filterNot { it == option }
+        } else {
+            KeyboardLanguageOption.entries.filter { it in currentEnabled || it == option }
+        }
+        cache.updateErgonomicsConfig(
+            cache.ergonomicsConfig.value.copy(enabledLanguages = nextEnabled)
+        )
+        val activeLang = cache.activeLanguage.value
+        val activeBanglaMode = cache.settings.value.safeBanglaMode()
+        if (option !in nextEnabled && option.matches(activeLang, activeBanglaMode)) {
+            val fallback = nextEnabled.first()
+            cache.setActiveLanguage(fallback.language)
+            if (fallback.banglaMode != null) {
+                setBanglaMode(fallback.banglaMode)
+            }
+        }
     }
 
     fun addClipboardText(text: String) {
